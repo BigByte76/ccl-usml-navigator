@@ -264,3 +264,85 @@ details.sect[open] > summary h2::before { content: "▾ "; }
 .also { display: flex; flex-wrap: wrap; gap: 8px; }
 .also .btn { display: inline-flex; gap: 6px; align-items: center; }
 .refs a.defs-link { font-weight: 500; }
+
+/* ---------- STA checklist dialog */
+.btn.sta-btn { border-color: var(--ccl); color: var(--ccl); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+dialog.sta {
+  width: min(860px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+}
+dialog.sta:modal { overscroll-behavior: contain; }
+dialog.sta::backdrop { background: rgba(10, 14, 20, .5); overflow: hidden; overscroll-behavior: contain; }
+.sta-in { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); margin: 0; }
+.sta-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
+.sta-top h2 { margin: 6px 0 2px; font-size: 20px; text-transform: none; letter-spacing: normal; color: var(--ink); }
+.sta-top .code { font-family: var(--mono); color: var(--ccl); }
+.sta-top .kicker { display: flex; gap: 6px; }
+.sta-body { overflow: auto; overscroll-behavior: contain; padding: 4px 20px 16px; }
+.sta-body h3 { font-size: 15px; margin: 18px 0 8px; }
+.sta-intro { color: var(--ink-2); font-size: 14px; }
+.sta-para { padding: 10px 14px; font-size: 14px; }
+.sta-para p { margin: 4px 0; }
+.sta-form { display: grid; gap: 12px; }
+.sta-form label, .sta-form legend { font-weight: 600; font-size: 13.5px; }
+.sta-form select { display: block; margin-top: 4px; width: 100%; max-width: 420px; height: 36px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
+.sta-form fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 0; }
+.sta-form .opt { display: block; font-weight: 400; padding: 2px 0; }
+.sta-form .rfcrow { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+.sta-form .rfcrow input { flex: none; }
+.sta-form .rfcrow .scope-t { font-size: 12.5px; color: var(--ink-3); }
+.sta-form .hint { display: block; font-weight: 400; font-size: 12.5px; color: var(--ink-3); margin-top: 4px; }
+.sta-verdict { padding: 10px 14px; border-radius: 10px; font-weight: 650; margin-bottom: 8px; background: var(--line-2); }
+.sta-verdict.ok { background: var(--ccl-bg); color: var(--ccl); }
+.sta-verdict.block { background: var(--usml-bg); color: var(--usml); }
+.sta-verdict.warn { background: #fff3cd; color: #7a5b00; }
+@media (prefers-color-scheme: dark) { .sta-verdict.warn { background: #3a3012; color: #f1d27a; } }
+.sta-find, .sta-sec ul { list-style: none; margin: 0; padding: 0; }
+.sta-find li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+.sta-find .ico { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  background: var(--line-2); color: var(--ink-2); }
+.sta-find .block .ico { background: var(--usml-bg); color: var(--usml); }
+.sta-find .warn .ico { background: #fff3cd; color: #7a5b00; }
+.sta-find .ok .ico { background: var(--ccl-bg); color: var(--ccl); }
+@media (prefers-color-scheme: dark) { .sta-find .warn .ico { background: #3a3012; color: #f1d27a; } }
+.sta-sec h4 { margin: 14px 0 6px; font-size: 14px; color: var(--ink-2); }
+.sta-sec li { padding: 8px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+.sta-sec label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.sta-sec input[type="checkbox"] { margin-top: 4px; width: 16px; height: 16px; flex: none; accent-color: var(--ccl); }
+.sta-sec li:has(input:checked) > label span { color: var(--ink-3); }
+.cites { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 0 26px; }
+.sta-find .cites { margin-left: 0; }
+.sta-cite { font-size: 12.5px; }
+.sta-cite > summary { cursor: pointer; color: var(--accent-2); font-family: var(--mono); }
+.sta-cite.plain { font-family: var(--mono); color: var(--ink-3); }
+.sta-cite[open] { flex-basis: 100%; }
+.sta-cite .text { margin-top: 6px; padding: 8px 12px; background: var(--note-bg); border-left: 3px solid var(--line); border-radius: 0 6px 6px 0; font-size: 13px; }
+.sta-cite .text p { margin: 4px 0; }
+.sta-foot { font-size: 12.5px; margin-top: 16px; }
+.sta-bot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--line); }
+.rfc-tbl-wrap { overflow-x: auto; }
+.rfc-tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.rfc-tbl th, .rfc-tbl td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line-2); }
+.rfc-tbl th { font-size: 12px; color: var(--ink-3); font-weight: 600; background: var(--note-bg); }
+.rfc-tbl td.code { font-family: var(--mono); white-space: nowrap; }
+.rfc-tbl tr.off td:not(:first-child) { color: var(--ink-3); }
+.rfc-tbl tr.off .pill { opacity: .55; }
+.rfc-tbl input { width: 16px; height: 16px; accent-color: var(--ccl); }
+.rfc-tbl td.res { font-weight: 600; min-width: 130px; }
+.rfc-tbl td.res.x { color: var(--usml); }
+.rfc-tbl td.res.none { color: var(--ccl); }
+.rfc-tbl td.res.manual { color: #7a5b00; }
+@media (prefers-color-scheme: dark) { .rfc-tbl td.res.manual { color: #f1d27a; } }
+.rfc-next { margin: 10px 0 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.rfc-full { margin-top: 18px; }
+.rfc-full > summary { font-family: var(--sans); }
+.rfc-full .text table { font-size: 12.5px; }
+@media print {
+  body.sta-open > :not(dialog) { display: none !important; }
+  dialog.sta { position: static; width: auto; max-height: none; border: 0; box-shadow: none; }
+  dialog.sta::backdrop { background: none; }
+  .sta-in, .sta-body { max-height: none; overflow: visible; }
+  .sta-bot, .sta-top .btn { display: none; }
+}

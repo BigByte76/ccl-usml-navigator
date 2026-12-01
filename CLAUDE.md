@@ -17,6 +17,8 @@ There is no package manager, build tool, linter or test suite. Python scripts us
 python3 scripts/build_data.py                         # CCL + USML (default eCFR date 2026-11-19, cached downloads)
 python3 scripts/build_data.py --date YYYY-MM-DD --refresh
 python3 scripts/build_dsgl.py [--refresh]             # DSGL
+python3 scripts/build_sta.py [--refresh]              # STA checklist data (Part 740, default 2026-11-24)
+python3 scripts/build_rfc.py [--refresh]              # Country Chart + Part 738 text (default 2026-11-25)
 cd site && python3 -m http.server 8000                # or just open site/index.html (works from file://)
 ```
 
@@ -56,6 +58,10 @@ tables) lives in `dsgl.js` under `meta`.
 post-processed to link cross-references (ECCNs, USML categories) and defined terms (quoted terms in CCL/DSGL; a
 curated alias list for USML). Routing is hash-based: `#/<src>/<id>[?hl=terms]`, `#/search?q=…&s=<src>`, `#/` home.
 The app needs `ccl` and `usml` data; `dsgl` is optional and adds itself to `SOURCES` when present.
+`sta` and `rfc` (both optional) power the *STA checklist* and *Reason for Control checklist* dialogs on CCL pages, which share one `<dialog>` and the citation helpers in the `checklist dialog` section.
+`sta` (optional) powers the *STA checklist* dialog on CCL pages: the data file holds only country groups and the
+§ 740.2 / § 740.20 text keyed by paragraph label; the eligibility rules and checklist questions are hand-written in
+the `STA checklist` section of `app.js`, which cites paragraphs as `740.20(b)(2)(iii)` and quotes them from that data.
 
 **Deploy:** `.github/workflows/pages.yml` publishes `site/` (minus `data/*.json`) to GitHub Pages on pushes to
 `main` that touch `site/`.

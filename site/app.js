@@ -388,6 +388,8 @@
       <div class="actions">
         ${compareBtn(src, n)}
         ${n.y === "def" ? `<a class="btn" href="#/search?q=${enc('"' + n.c.replace(/\s*\(.*\)$/, "") + '"')}&s=${src}" title="Search this list for the term">Find uses</a>` : ""}
+        ${RFC && src === "ccl" && (n.y === "eccn" || n.y === "item") ? `<button class="btn sta-btn" data-rfc="${esc(n.i)}" title="Work out whether a license is required: Reasons for Control and the Commerce Country Chart (15 CFR 738.4)">Reason for Control checklist</button>` : ""}
+        ${STA && src === "ccl" && (n.y === "eccn" || n.y === "item") ? `<button class="btn sta-btn" data-sta="${esc(n.i)}" title="Check whether License Exception STA (15 CFR 740.20) can be used">STA checklist</button>` : ""}
         <button class="btn" data-copy="${esc(n.c)}" title="Copy classification">Copy</button>
         <a class="btn" href="${n.y === "ref" ? refUrl(src, n) : S.ecfr(META.date)}" target="_blank" rel="noopener">${LINK_LABEL[src]}</a>
       </div></div>`;
@@ -614,6 +616,519 @@
   document.addEventListener("click", e => { if (navOpen() && !e.target.closest("#side, #menuBtn")) setNav(false, true); });
   mobile.addEventListener("change", () => setNav(false));
   setNav(false);
+
+  /* ------------------------------------------------------------------ checklist dialog */
+  // One modal <dialog> shared by the STA and Reason for Control checklists. Regulatory text quoted in them comes
+  // from data/sta.js (Part 740) and data/rfc.js (Part 738), split into paragraphs keyed by label.
+  const RFC = DATA.rfc || null;
+  const REG = {};                       // "740.20" -> {paras, date}
+  for (const d of [DATA.sta, RFC]) if (d) for (const [sec, paras] of Object.entries(d.text)) REG[sec] = { paras, date: d.meta.date };
+
+  /* Regulatory text for a citation such as "740.20(b)(2)(iii)": the paragraph, its sub-paragraphs and notes. */
+  function regQuote(cite) {
+    const m = cite.match(/^(7\d\d\.\d+)(.*)$/);
+    const sec = m && REG[m[1]];
+    if (!sec) return "";
+    const lab = m[2];
+    return sec.paras.filter(([l]) => l === lab || l.startsWith(lab + "(") || l.startsWith(lab + "~")).map(([, h]) => h).join("");
+  }
+  const regUrl = cite => { const sec = cite.match(/^7\d\d\.\d+/)[0];
+    return `https://www.ecfr.gov/on/${REG[sec].date}/title-15/section-${sec}#p-${cite.replace(/~.*$/, "")}`; };
+  /* a citation is "740.20(b)(2)(iii)", optionally "|display label" (used for notes, stored as "<para>~note") */
+  function regCites(cites) {
+    return cites.map(c0 => {
+      const [c, shown] = c0.split("|");
+      const q = regQuote(c);
+      const label = shown || (/^7\d\d\./.test(c) ? "§ " + c : c);
+      return q ? `<details class="sta-cite"><summary>${esc(label)}</summary><div class="text">${linkify(q, "ccl")}
+        <p class="muted"><a href="${regUrl(c)}" target="_blank" rel="noopener">Open on eCFR ↗</a></p></div></details>`
+        : `<span class="sta-cite plain">${esc(label)}</span>`;
+    }).join("");
+  }
+  const FIND_ICON = { block: "✕", warn: "!", ok: "✓", info: "i" };
+  const findingsHtml = (verdict, findings) => `<div class="sta-verdict ${verdict[0]}">${esc(verdict[1])}</div><ul class="sta-find">${findings.map(f =>
+    `<li class="${f.level}"><span class="ico" aria-label="${f.level}">${FIND_ICON[f.level]}</span><div>${esc(f.text)}<div class="cites">${regCites(f.cites)}</div></div></li>`).join("")}</ul>`;
+  const checklistHtml = (sections, done) => sections.map(([h, rows]) => `<section class="sta-sec"><h4>${esc(h)}</h4><ul>${rows.map(([id, text, cites]) =>
+    `<li><label><input type="checkbox" name="chk" value="${id}"${done[id] ? " checked" : ""}><span>${esc(text)}</span></label><div class="cites">${regCites(cites)}</div></li>`).join("")}</ul></section>`).join("");
+
+  const dlg = DATA.sta || RFC ? document.createElement("dialog") : null;
+  if (dlg) {
+    dlg.id = "chkdlg";
+    dlg.className = "sta";
+    dlg.setAttribute("closedby", "any");
+    dlg.setAttribute("aria-labelledby", "sta-h");
+    document.body.append(dlg);
+    // light dismiss where closedby is not supported (Safari): a click on the backdrop targets the dialog itself
+    if (!("closedBy" in HTMLDialogElement.prototype)) dlg.addEventListener("click", e => {
+      if (e.target !== dlg) return;
+      const r = dlg.getBoundingClientRect();
+      if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) dlg.close();
+    });
+    dlg.addEventListener("close", () => document.body.classList.remove("sta-open"));
+    window.addEventListener("hashchange", () => { if (dlg.open) dlg.close(); });
+  }
+  /* Show the dialog (it may already be open, when one checklist links to the other). */
+  function showDlg() {
+    document.body.classList.add("sta-open");
+    if (!dlg.open) dlg.showModal();
+    dlg.querySelector(".sta-body").scrollTop = 0;
+  }
+  function printDlg() {
+    dlg.querySelectorAll("details").forEach(d => { d.dataset.was = d.open; d.open = true; });
+    window.print();
+    dlg.querySelectorAll("details").forEach(d => { d.open = d.dataset.was === "true"; });
+  }
+  const progressText = () => { const b = [...dlg.querySelectorAll('input[name="chk"]')]; return `(${b.filter(x => x.checked).length} of ${b.length} verified)`; };
+
+  /* ------------------------------------------------------------------ STA checklist */
+  // License Exception STA (15 CFR 740.20) screening aid for a CCL ECCN or paragraph. The country groups
+  // and the regulatory text quoted for each citation come from data/sta.js (scripts/build_sta.py); the
+  // rules and questions below are written from § 740.20, § 740.2 and Supp. No. 1 to Part 740.
+  const STA = DATA.sta || null;
+  const A5 = new Set(STA ? STA.groups["A:5"] : []), A6 = new Set(STA ? STA.groups["A:6"] : []);
+  const STA_C1 = new Set(["NS", "CB", "NP", "RS", "CC", "SI"]);       // § 740.20(c)(1)(i)
+  const STA_BARRED = new Set(["EI", "SS", "SL", "CW"]);               // § 740.20(b)(2)(iii)
+  const STA_MT_OK = new Set(["9A012", "9A120", "9A610"]);              // § 740.20(c)(1)(ii)(A)
+  const STA_G_ITEMS = ["0A606.a", "8A609.a", "8A620.a", "8A620.b", "9A610.a", "9A515.a.1", "9A515.a.2", "9A515.a.3",
+                       "9A515.a.4", "9A515.g", "9E515.b", "9E515.d", "9E515.e", "9E515.f"];   // § 740.20(g)(1)
+  // ECCNs and paragraphs that STA cannot be used for. "block" = never; "warn" = only in the case described.
+  const STA_EXCL = [
+    { codes: ["0A501.a", "0A501.b", "0A501.c", "0A501.d", "0A501.e", "0A506", "0A507", "0A509", "0A981", "0A982", "0A983", "0A503", "0E504", "0E982"],
+      cite: "740.20(b)(2)(ii)(A)", level: "block" },
+    { codes: ["0A502", "0A508"], cite: "740.20(b)(2)(ii)(B)", level: "warn", note: "STA may not be used for shotguns with a barrel length less than 18 inches." },
+    { codes: ["1C351.a", "1C351.b", "1C351.c", "1C351.d.14", "1C351.d.15", "1C351.e", "1C353", "1C354", "1E351"], cite: "740.20(b)(2)(v)", level: "block" },
+    { codes: ["1E001"], cite: "740.20(b)(2)(v)", level: "warn", note: "STA may not be used for 1E001 technology for items in 1C351.a, .b, .c, .d.14, .d.15 or .e, 1C353 or 1C354." },
+    { codes: ["7E004"], except: "7E004.a.7", cite: "740.20(b)(2)(vii)", level: "block", note: "Only 7E004.a.7 technology is eligible." },
+    { codes: ["9B001"], cite: "740.20(b)(2)(viii)(A)", level: "a6", note: "STA may not be used for 9B001 to a Country Group A:6 destination." },
+    { codes: ["9D001", "9D002"], cite: "740.20(b)(2)(viii)(B)", level: "warn", note: "STA may not be used for software for engine components that incorporate 9E003.a.1–.a.5, .c, .h or .i technology, or for 9B001 equipment (9D001 also: software for developing that technology)." },
+    { codes: ["9D004.f", "9D004.g"], cite: "740.20(b)(2)(viii)(D)", level: "block" },
+    { codes: ["9E003.a.1", "9E003.a.2", "9E003.a.3", "9E003.a.4", "9E003.a.5", "9E003.c", "9E003.h", "9E003.i"], cite: "740.20(b)(2)(viii)(E)", level: "warn", note: "Excluded, other than technology for fan or power turbines." },
+    { codes: ["6A002", "6A293", "6D003.c"], cite: "740.20(b)(2)(x)", level: "block" },
+    { codes: ["6D002", "6D991", "6E001", "6E002"], cite: "740.20(b)(2)(x)", level: "warn", note: "Excluded where the software or technology is for 6A002 (6D002: for the “use” of 6A002.b) or 6A003 commodities, as described in the paragraph." },
+    { codes: ["3A001.b.2", "3A001.b.3"], cite: "740.20(b)(2)(xi)", level: "warn", note: "Excluded unless exported or reexported for use in civil telecommunications applications." },
+    { codes: ["3E001"], cite: "740.20(b)(2)(xi)", level: "warn", note: "Excluded for technology for the “production” or “development” of 3A001.b.2 or b.3 commodities." },
+    { codes: ["5A001.f.1", "5A980", "5D980", "5E980"], cite: "740.2(a)(3)", level: "block", note: "No license exception (other than GOV for U.S. Government use) for surreptitious interception items." },
+    { codes: ["6E001", "6E002"], cite: "740.2(a)(7)", level: "warn", note: "No license exception for 6E001/6E002 technology for certain IRFPAs and third-generation image intensifier tubes in 6A002." },
+    { codes: ["0A919"], cite: "740.2(a)(11)", level: "block" },
+    { codes: ["0A521", "0B521", "0C521", "0D521", "0E521"], cite: "740.2(a)(14)", level: "block", note: "Only GOV or an item-specific exception in Supp. No. 5 to Part 774." },
+  ];
+  const is600 = c => /^\d[A-E]6\d\d/.test(c), is515 = c => /^\d[A-E]515/.test(c);
+  const staFlows = [["goods", "Export, reexport or transfer of a commodity (tangible)"],
+                    ["intangible", "Electronic / intangible export of software or technology"],
+                    ["release", "Release of source code or technology to a foreign national within one country"]];
+
+  /* Scope of each reason for control from the ECCN's License Requirements table: {NS: ["applies to entire entry", ...]} */
+  function rfcScopes(eccn) {
+    const out = {};
+    const re = /<(?:td|p class="p")>\s*([A-Z]{2,3})\b[^<]*?\bappl(?:y|ies)\b([\s\S]*?)<\/(?:td|p)>/g;
+    for (const m of (eccn.h || "").matchAll(re)) (out[m[1]] = out[m[1]] || []).push(plain("applies" + m[2]));
+    return out;
+  }
+  /* Default ticks: reasons that apply to the whole entry, or (on a paragraph page) name this paragraph or a parent.
+     AT and UN are left unticked: they do not impose license requirements for Country Group A:5 / A:6 destinations. */
+  function rfcDefault(all, scopes, code, eccnCode) {
+    const chain = [];
+    for (let c = code; c && c !== eccnCode; c = c.slice(0, c.lastIndexOf("."))) chain.push(c);
+    return all.filter(r => {
+      if (r === "AT" || r === "UN") return false;
+      const sc = scopes[r];
+      if (!sc) return true;
+      return sc.some(t => /entire entry/i.test(t) || chain.some(c => new RegExp(c.replace(/\./g, "\\.") + "(?![.\\w])").test(t)));
+    });
+  }
+
+  /* "Special Conditions for STA" block of an ECCN's stored text, or "". */
+  function staPara(eccn) {
+    const h = eccn.h || "";
+    const at = h.indexOf("<b>Special Conditions for STA</b>");
+    if (at < 0) return "";
+    const from = h.indexOf("</p>", at) + 4;
+    const end = h.indexOf('<p class="fp-1"><b>', from);
+    return h.slice(from, end < 0 ? undefined : end);
+  }
+
+  /* Automatic pre-screen: [{level: block|warn|ok|info, text, cites}] */
+  function staScreen(ctx) {
+    const out = [], { code, eccn, dest, rfc } = ctx;
+    const add = (level, text, cites = []) => out.push({ level, text, cites });
+    if (/subject to the ITAR/i.test(eccn.t || "")) add("block", "This entry is a cross-reference to the ITAR. Items subject to the ITAR (or another agency's exclusive jurisdiction) cannot use STA.", ["740.20(b)(2)(iv)"]);
+
+    for (const r of STA_EXCL) {
+      if (r.except && (code === r.except || code.startsWith(r.except + "."))) continue;
+      const base = r.level === "a6" ? (A6.has(dest) ? "block" : "warn") : r.level;
+      const full = r.codes.find(x => code === x || code.startsWith(x + "."));
+      const parts = r.codes.filter(x => x.startsWith(code + "."));
+      if (full) add(r.except && r.except.startsWith(code + ".") ? "warn" : base,
+                    `${full === code ? full : `${code} (within ${full})`}: ${r.note || "excluded from License Exception STA."}`, [r.cite]);
+      else if (parts.length) add("warn", `${parts.length > 1 ? "Paragraphs" : "Paragraph"} ${parts.join(", ")} of this entry: ${r.note || "excluded from License Exception STA."}`, [r.cite]);
+    }
+    if (staPara(eccn)) add("warn", `${eccn.c} has its own Special Conditions for STA (shown above). Confirm they do not exclude ${code} or this destination.`, ["740.20(b)(3)(i)"]);
+
+    // reasons for control (§ 740.20(b)(1)(i), (b)(2)(iii), (c))
+    const R = [...rfc];
+    if (!R.length) add("info", "No reason for control is ticked. If no Part 742 reason imposes a license requirement for this destination, no license is needed (NLR) and STA is not required.", ["740.20(a)"]);
+    for (const r of R.filter(r => STA_BARRED.has(r))) add("block", `${r} controls cannot be authorized by STA.`, ["740.20(b)(2)(iii)"]);
+    if (R.includes("MT")) {
+      if (STA_MT_OK.has(eccn.c) && !A6.has(dest)) add("warn", "MT: only UAVs and unmanned “airships” in 9A012, 9A120 or 9A610 that cannot deliver at least a 500 kg payload to at least 300 km, to Country Group A:5 (9A610.a also needs § 740.20(g) approval).", ["740.20(c)(1)(ii)(A)", "740.2(a)(5)(i)(G)"]);
+      else add("block", "MT-controlled items are not eligible for STA except the UAVs and unmanned airships in § 740.20(c)(1)(ii) going to Country Group A:5.", ["740.20(b)(2)(iii)", "740.20(c)(1)(ii)(A)"]);
+      if (is600(eccn.c) && !eccn.c.startsWith("9A610")) add("block", "“600 series” items controlled for MT reasons cannot use STA (except 9A610.a).", ["740.2(a)(13)"]);
+      if (is515(eccn.c)) add("block", "9x515 items controlled for MT reasons cannot use STA.", ["740.2(a)(18)"]);
+    }
+    const unaddressed = R.filter(r => !STA_C1.has(r) && !STA_BARRED.has(r) && r !== "MT");
+    if (unaddressed.length) add("block", `${unaddressed.join(", ")} ${unaddressed.length > 1 ? "are" : "is"} not addressed by any STA authorizing paragraph. Every reason for control that imposes a license requirement must be (AT and UN normally do not apply to A:5 / A:6 destinations; untick them if the Country Chart shows no license requirement).`, ["740.20(b)(1)(i)", "740.20(c)(1)(i)"]);
+
+    // destination (§ 740.20(c), Supp. No. 1 to Part 740)
+    const para = staPara(eccn);
+    if (!dest) add("info", "Choose the destination (for releases: the foreign national's country) to check the authorizing paragraph.");
+    else if (dest === "other") add("block", "The destination is not in Country Group A:5 or A:6. STA is only available for A:5 and A:6 destinations.", ["740.20(c)(1)(i)", "740.20(c)(2)"]);
+    else if (A5.has(dest)) {
+      if (R.length && R.every(r => STA_C1.has(r) || r === "MT")) add("ok", `${dest} is in Country Group A:5. § 740.20(c)(1) can cover ${R.join(", ")}.`, ["740.20(c)(1)(i)"]);
+      if (STA.gnotes[dest]) add("warn", STA.gnotes[dest], ["740.2(a)(26)"]);
+    } else if (A6.has(dest)) {
+      if (is600(eccn.c) || is515(eccn.c)) add("block", `${dest} is in Country Group A:6. “600 series” items may only go to persons in (and, for natural persons, nationals of) Country Group A:5 or the United States.`, ["740.20(b)(3)(ii)"]);
+      else if (R.length && R.some(r => r !== "NS")) add("block", `${dest} is in Country Group A:6, where STA (§ 740.20(c)(2)) only covers items whose sole reason for control is NS.`, ["740.20(c)(2)"]);
+      else if (R.length) add(para ? "warn" : "ok", `${dest} is in Country Group A:6. § 740.20(c)(2) covers NS-only items${para ? " that are not designated in this ECCN's STA paragraph — check it above" : ". This ECCN has no STA paragraph"}.`, ["740.20(c)(2)"]);
+    }
+    if (is600(eccn.c) && STA_G_ITEMS.some(x => x.startsWith(eccn.c + ".") && (code === eccn.c || x.startsWith(code + ".") || code === x || code.startsWith(x + "."))))
+      add("warn", `${STA_G_ITEMS.filter(x => x.startsWith(eccn.c)).join(", ")} end items need BIS approval of STA eligibility under § 740.20(g) first.`, ["740.20(b)(3)(iii)", "740.20(g)(1)"]);
+    if (is515(eccn.c) && STA_G_ITEMS.some(x => x.startsWith(eccn.c)))
+      add("warn", `${STA_G_ITEMS.filter(x => x.startsWith(eccn.c)).join(", ")}: check the ECCN's STA paragraph; STA eligibility for these can be requested under § 740.20(g).`, ["740.20(g)(1)"]);
+    return out;
+  }
+
+  /* The checklist: [section, [[id, text, cites, show?]]] */
+  function staItems(ctx) {
+    const { code, eccn, dest, flow } = ctx;
+    const s600 = is600(eccn.c), s515 = is515(eccn.c), para = staPara(eccn);
+    const tangible = flow === "goods", release = flow === "release";
+    return [
+      ["1. Item and classification", [
+        ["juris", "The item is subject to the EAR and is not under the exclusive export control jurisdiction of another agency (State/ITAR, Energy, NRC).", ["740.20(b)(2)(iv)"]],
+        ["class", `The classification is confirmed at paragraph level (${code}), and every reason for control that imposes a Part 742 license requirement for this destination has been identified from the Commerce Country Chart (Supp. No. 1 to Part 738).`, ["740.20(b)(1)(i)"]],
+        ["rfc", "No applicable reason for control is EI, SS, SL or CW. MT applies only for the UAVs and unmanned airships covered by (c)(1)(ii).", ["740.20(b)(2)(iii)", "740.20(c)(1)(ii)(A)"]],
+        ["excl", "The item is not in an ECCN or paragraph excluded by § 740.20(b)(2)(ii)–(xi) or § 740.2 (see the pre-screen).", ["740.20(b)(2)", "740.20(b)(3)(i)"]],
+        ["para", "This ECCN's “Special Conditions for STA” paragraph has been read and does not exclude this item, paragraph or destination.", ["740.20(b)(3)(i)", "740.20(c)(2)"], !!para],
+      ]],
+      ["2. Destination, parties and authorizing paragraph", [
+        ["dest", "The destination (for a release: the foreign national's country, and for natural persons their nationality) is in Country Group A:5, or in A:6 for an item whose only reason for control is NS and that is not designated in the ECCN's STA paragraph.", ["740.20(c)(1)(i)", "740.20(c)(2)"]],
+        ["uae", "The ultimate consignee and every end user in the UAE are approved entities listed in Supp. No. 8 to Part 740 as approved for STA.", ["740.2(a)(26)"], dest === "United Arab Emirates"],
+        ["p744", "No Part 744 (end-use / end-user, e.g. Entity List, military end use or user, WMD end uses) or Part 746 (embargo) license requirement applies. All parties have been screened.", ["740.20(b)(2)(i)"]],
+        ["uvl", "No party to the transaction is on the Unverified List (Supp. No. 6 to Part 744).", ["740.2(a)(17)"]],
+        ["gen", "No other restriction on all license exceptions applies (authorization suspended or revoked, General Prohibitions, sanctioned destinations and the others listed in § 740.2(a)).", ["740.2(a)(1)", "740.2(a)(2)", "740.2(a)(6)"]],
+      ]],
+      ["3. “600 series” and 9x515 items", [
+        ["g600", "Every party is in (and, for natural persons, a national of) Country Group A:5 or the United States.", ["740.20(b)(3)(ii)"], s600],
+        ["eu600", "The ultimate end user is an A:5 or U.S. government agency named in (b)(3)(ii)(A), or the end use is one in (b)(3)(ii)(B), or the U.S. Government has otherwise authorized the end use and the consignee has confirmed this in writing with the license or approval identifier (C).", ["740.20(b)(3)(ii)"], s600],
+        ["prior600", "The purchaser, intermediate consignee, ultimate consignee and end user have previously been approved on a license or other approval (BIS license; DDTC MLA, TAA, WDA or GC).", ["740.20(c)(1)(i)"], s600],
+        ["g", "End items in 0A606.a, 8A609.a, 8A620.a or .b, 9A610.a (and the 9x515 items in § 740.20(g)(1)) have been approved by BIS as STA-eligible under § 740.20(g).", ["740.20(b)(3)(iii)", "740.20(g)(1)"], STA_G_ITEMS.some(x => x.startsWith(eccn.c))],
+        ["mde", "If the items are “600 Series Major Defense Equipment”, their value in the contract is not more than $25,000,000.", ["740.20(b)(3)(iv)", "740.2(a)(16)"], s600],
+        ["mt600", "The items are not controlled for MT reasons (except 9A610.a for “600 series”).", ["740.2(a)(13)", "740.2(a)(18)"], s600 || s515],
+        ["chain", "The consignee understands that the item must stay within the original authorization and ultimately reach an eligible end user (“completing the chain”).", ["740.20(b)(3)(iv)~note|Note 1 to § 740.20(b)(2) and (b)(3)"], s600],
+      ]],
+      [release ? "4. Before the release (§ 740.20(d)(4))" : "4. Before shipment (§ 740.20(d))", release ? [
+        ["d4", "The recipient has been notified in writing of the EAR's limits on further release, or has signed an agreement (such as an NDA) with equal or stricter limits that do not expire. Both parties keep a copy.", ["740.20(d)(4)"]],
+      ] : [
+        ["d1", "The ECCN of each item has been given to the consignee. It need not be given again for the same item to the same consignee while it stays accurate.", ["740.20(d)(1)(i)", "740.20(d)(1)(ii)"]],
+        ["d2", `A signed and dated prior consignee statement covering paragraphs (d)(2)(i)–(vi)${s600 ? ", (vii)" : ""}${s600 || s515 ? " and (viii) (end-use checks" + (s600 ? "; for “600 series” only if the consignee is not an A:5 government" : "") + ")" : ""} was obtained in writing before the transaction. Country Group A:5 and A:6 government consignees do not have to provide one.`, ["740.20(d)(2)"]],
+        ["log", "A log or other record links each shipment to its consignee statement.", ["740.20(d)(2)"], tangible],
+        ["d3", "Each shipment carries a written notice that it is made under License Exception STA, naming the items covered (or saying the whole shipment is) and identifying the shipment.", ["740.20(d)(3)"], tangible],
+      ]],
+      ["5. Records and after the transaction", [
+        ["apr", "The items will not later be reexported under License Exception APR paragraphs (a) or (b).", ["740.20(e)"], tangible],
+        ["wa", "Wassenaar Arrangement reporting under § 743.1 has been checked and, if required, made.", ["740.20(f)"]],
+        ["rec", "The consignee statement, notices and logs are kept under Part 762.", ["740.20(d)(2)"]],
+      ]],
+    ].map(([h, rows]) => [h, rows.filter(r => r[3] === undefined || r[3])]).filter(([, rows]) => rows.length);
+  }
+
+  let staCtx = null;
+  const staKey = c => "sta:" + c;
+  const staLoad = c => { try { return JSON.parse(localStorage.getItem(staKey(c))) || null; } catch { return null; } };
+  const staSave = () => { try { localStorage.setItem(staKey(staCtx.code), JSON.stringify({ dest: staCtx.dest, flow: staCtx.flow, rfc: [...staCtx.rfc], done: staCtx.done })); } catch { /* storage unavailable */ } };
+
+  function openSta(id) {
+    const n = byId.ccl.get(id);
+    if (!n || !dlg) return;
+    const eccn = n.y === "eccn" ? n : ancestors("ccl", n).find(a => a.y === "eccn");
+    if (!eccn) return;
+    const all = reasons(eccn), scopes = rfcScopes(eccn);
+    const saved = staLoad(n.c) || {};
+    staCtx = { code: n.c, node: n, eccn, all, dest: saved.dest || "", flow: saved.flow || "goods",
+               rfc: new Set(saved.rfc || rfcDefault(all, scopes, n.c, eccn.c)), done: saved.done || {} };
+    const para = staPara(eccn);
+    const opt = list => list.map(c => `<option${c === staCtx.dest ? " selected" : ""}>${esc(c)}</option>`).join("");
+    dlg.innerHTML = `<form method="dialog" class="sta-in">
+      <header class="sta-top">
+        <div><div class="kicker"><span class="pill ccl">EAR · § 740.20</span><span class="pill">License Exception STA</span></div>
+          <h2 id="sta-h">STA checklist <span class="code">${esc(n.c)}</span></h2>
+          <div class="muted">${esc(trimWords(fullTitle(n), 160))}</div></div>
+        <button class="btn" value="close" aria-label="Close">✕</button>
+      </header>
+      <div class="sta-body">
+        <p class="sta-intro">License Exception Strategic Trade Authorization (STA) authorizes exports, reexports and in-country transfers
+          to Country Group A:5 and A:6 in place of a Part 742 license, if <b>every</b> reason for control is covered, no limitation in
+          § 740.20(b) or § 740.2 applies and the conditions in § 740.20(d) are met. Fill in the transaction, review the pre-screen, then
+          verify each item. Ticks are saved in this browser for ${esc(n.c)}.</p>
+        <h3>ECCN ${esc(eccn.c)} — Special Conditions for STA</h3>
+        <div class="card text sta-para">${para ? linkify(para, "ccl") : `<p class="muted">This ECCN has no “Special Conditions for STA” paragraph, so no ECCN-specific STA limits apply; § 740.20 still does.</p>`}</div>
+        <h3>Transaction</h3>
+        <div class="sta-form">
+          <label>Destination
+            <select name="dest"><option value="">Choose a country…</option>
+              <optgroup label="Country Group A:5">${opt(STA.groups["A:5"])}</optgroup>
+              <optgroup label="Country Group A:6">${opt(STA.groups["A:6"])}</optgroup>
+              <option value="other"${staCtx.dest === "other" ? " selected" : ""}>Any other country (not A:5 or A:6)</option></select>
+            <span class="hint">For a release in one country, choose the foreign national's country (and nationality).</span></label>
+          <fieldset><legend>Type of transaction</legend>${staFlows.map(([v, t]) =>
+            `<label class="opt"><input type="radio" name="flow" value="${v}"${v === staCtx.flow ? " checked" : ""}> ${esc(t)}</label>`).join("")}</fieldset>
+          <fieldset><legend>Reasons for control that impose a license requirement here</legend>
+            ${all.length ? all.map(r => `<label class="opt rfcrow"><input type="checkbox" name="rfc" value="${esc(r)}"${staCtx.rfc.has(r) ? " checked" : ""}> <span class="pill rfc">${esc(r)}</span>
+                <span class="scope-t">${esc(trimWords((scopes[r] || []).join(" · "), 300))}</span></label>`).join("")
+                         : `<span class="muted">No reasons for control found in the ECCN text.</span>`}
+            <span class="hint">From ${esc(eccn.c)}'s License Requirements table and the Commerce Country Chart. Pre-ticked from the table${n.y === "item" ? " for this paragraph" : " (reasons for the whole entry)"}; AT and UN are left unticked. Tick or untick so that exactly the reasons requiring a license for this item and destination are selected.</span></fieldset>
+        </div>
+        <h3>Pre-screen</h3><div id="sta-screen" aria-live="polite"></div>
+        <h3>Checklist <span class="muted" id="sta-prog"></span></h3><div id="sta-list"></div>
+        <p class="sta-foot muted">A screening aid, not legal advice: it does not replace reading § 740.20, § 740.2 and the ECCN, or a classification from BIS.
+          Text: eCFR ${esc(STA.meta.date)} (${esc(STA.meta.titles["740.20"])}).</p>
+      </div>
+      <footer class="sta-bot">
+        <button type="button" class="btn" id="sta-reset">Clear ticks</button>
+        <button type="button" class="btn" id="sta-print">Print</button>
+        <a class="btn" href="https://www.ecfr.gov/current/title-15/part-740/section-740.20" target="_blank" rel="noopener">§ 740.20 on eCFR ↗</a>
+        <button class="btn primary" value="close">Done</button>
+      </footer></form>`;
+    staRender();
+    const f = dlg.querySelector("form");
+    f.addEventListener("change", e => {
+      const t = e.target;
+      if (t.name === "dest") staCtx.dest = t.value;
+      else if (t.name === "flow") staCtx.flow = t.value;
+      else if (t.name === "rfc") t.checked ? staCtx.rfc.add(t.value) : staCtx.rfc.delete(t.value);
+      else if (t.name === "chk") { staCtx.done[t.value] = t.checked; staSave(); staProgress(); return; }
+      else return;
+      staSave(); staRender();
+    });
+    f.querySelector("#sta-reset").onclick = () => { staCtx.done = {}; staSave(); staRender(); };
+    f.querySelector("#sta-print").onclick = printDlg;
+    showDlg();
+  }
+
+  function staRender() {
+    const findings = staScreen(staCtx);
+    const blocked = findings.some(f => f.level === "block"), warned = findings.some(f => f.level === "warn");
+    const verdict = blocked ? ["block", "STA is not available for this transaction as described."]
+      : !staCtx.dest || !staCtx.rfc.size ? ["info", "Complete the transaction details above."]
+      : [warned ? "warn" : "ok", `STA may be available${warned ? " — resolve the points marked ! first" : ""}. Verify every item in the checklist.`];
+    $("#sta-screen", dlg).innerHTML = findingsHtml(verdict, findings);
+    $("#sta-list", dlg).innerHTML = checklistHtml(staItems(staCtx), staCtx.done);
+    staProgress();
+  }
+  function staProgress() { $("#sta-prog", dlg).textContent = progressText(); }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-sta]");
+    if (b) openSta(b.dataset.sta);
+  });
+
+  /* ------------------------------------------------------------------ Reason for Control checklist */
+  // License determination by Reason for Control and the Commerce Country Chart (15 CFR 738.4). The chart,
+  // footnotes and the Part 738 text come from data/rfc.js (scripts/build_rfc.py); the row parsing and the
+  // checklist below are written from §§ 738.2–738.4.
+  const RFC_COLS = RFC ? RFC.columns : [];
+  // § 738.3(a)(1): a license is required for all destinations for these entries
+  const RFC_ALL_DEST = ["0A983", "5A001.f.1", "5A980", "5D980", "5E980"];
+  const RFC_ALL_DEST_FOR = ["5D001", "5E001"];          // only the software / technology "for 5A001.f.1"
+
+  /* The ECCN's License Requirements section (stored HTML up to "List Based License Exceptions"). */
+  function licSection(eccn) {
+    const h = eccn.h || "";
+    const end = h.search(/<b>\s*List Based License Exceptions/i);
+    return end < 0 ? h : h.slice(0, h.lastIndexOf("<p", end));
+  }
+  /* Rows of the License Requirements: [{r, scope, chart, col}] where col is a Country Chart column such as "NS 2". */
+  function licRows(eccn) {
+    const sec = licSection(eccn), rows = [];
+    const colOf = (r, txt) => {
+      const m = txt.match(/\b([A-Z]{2})\s+Column\s+(\d)\b/) || txt.match(/^\s*()Column\s+(\d)\b/);
+      const k = m && `${m[1] || r} ${m[2]}`;
+      return k && RFC_COLS.includes(k) ? k : null;
+    };
+    for (const tr of sec.matchAll(/<tr>\s*<td>([\s\S]*?)<\/td>\s*<td>([\s\S]*?)<\/td>\s*<\/tr>/g)) {
+      const left = plain(tr[1]), right = plain(tr[2]);
+      const m = left.match(/^([A-Z]{2})\b/);
+      if (m) rows.push({ r: m[1], scope: left.replace(/^[A-Z]{2}\s*/, ""), chart: right, col: colOf(m[1], right) });
+    }
+    // controls stated in running text instead of the table, e.g. "CW applies to 1C351.d.15 ..."
+    const outsideTables = sec.replace(/<table[\s\S]*?<\/table>/g, "");
+    for (const p of outsideTables.matchAll(/<p class="(?:p|fp-1)">([\s\S]*?)<\/p>/g)) {
+      const t = plain(p[1]).replace(/^Control\(s\):?\s*/, "");
+      const m = t.match(/^([A-Z]{2})\s+appl(?:y|ies)\b/);
+      if (m && RFC.reasons[m[1]]) rows.push({ r: m[1], scope: t.replace(/^[A-Z]{2}\s*/, ""), chart: t, col: colOf(m[1], t) });
+    }
+    for (const r of reasons(eccn)) if (!rows.some(x => x.r === r))
+      rows.push({ r, scope: "No row for this reason in the License Requirements table: read the ECCN text.", chart: "", col: null, norow: true });
+    return rows;
+  }
+  /* Does a row apply to this paragraph? Rows for the entire entry do (unless an "except" names this paragraph);
+     rows naming this paragraph or a parent do. At ECCN level, rows for only some paragraphs start unticked. */
+  function rowApplies(row, code, eccnCode) {
+    const chain = [];
+    for (let c = code; c && c !== eccnCode; c = c.slice(0, c.lastIndexOf("."))) chain.push(c);
+    if (row.norow) return true;
+    const names = t => chain.some(c => new RegExp(c.replace(/\./g, "\\.") + "(?![.\\w])").test(t));
+    const [main, except = ""] = row.scope.split(/\bexcept\b/i);
+    if (/entire entry/i.test(main)) return !names(except);
+    return names(main);
+  }
+
+  let rfcCtx = null;
+  const rfcKey = c => "rfc:" + c;
+  const rfcLoad = c => { try { return JSON.parse(localStorage.getItem(rfcKey(c))) || null; } catch { return null; } };
+  const rfcSave = () => { try { localStorage.setItem(rfcKey(rfcCtx.code), JSON.stringify({ dest: rfcCtx.dest, on: rfcCtx.on, done: rfcCtx.done })); } catch { /* storage unavailable */ } };
+  const chartRow = c => { const v = RFC.chart[c]; return v && /^[X.]+$/.test(v) && v.length === RFC_COLS.length ? v : null; };
+
+  /* Result of one row for the destination: "x" (license required), "none", "manual" (not on the chart), "" (no destination) */
+  function rowResult(row, dest) {
+    if (!row.col) return "manual";
+    const cr = dest && chartRow(dest);
+    if (!cr) return "";
+    return cr[RFC_COLS.indexOf(row.col)] === "X" ? "x" : "none";
+  }
+
+  function rfcScreen(ctx) {
+    const out = [], { code, eccn, dest, rows } = ctx;
+    const add = (level, text, cites = []) => out.push({ level, text, cites });
+    if (/subject to the ITAR/i.test(eccn.t || "")) add("block", "This entry is a cross-reference to the ITAR: the item is controlled by the State Department, not by the Country Chart.", ["738.3(a)"]);
+    const full = RFC_ALL_DEST.find(x => code === x || code.startsWith(x + "."));
+    const part = RFC_ALL_DEST.filter(x => x.startsWith(code + "."));
+    if (full) add("block", `${full}: a license is required for all destinations, whatever the Country Chart shows.`, ["738.3(a)(1)"]);
+    else if (part.length) add("warn", `${part.join(", ")}: a license is required for all destinations for ${part.length > 1 ? "these paragraphs" : "this paragraph"}.`, ["738.3(a)(1)"]);
+    if (RFC_ALL_DEST_FOR.includes(eccn.c)) add("warn", `${eccn.c} items “for 5A001.f.1” need a license for all destinations.`, ["738.3(a)(1)"]);
+    if (!dest) { add("info", "Choose the destination to read the Country Chart."); return out; }
+    const cr = chartRow(dest);
+    if (!cr) add("block", `${dest}: ${RFC.chart[dest]}`, ["738.3(b)"]);
+    for (const n of RFC.cnotes[dest] || []) add("warn", `Country Chart footnote ${n} (${dest}): ${RFC.notes[n]}`);
+    const on = rows.filter((r, i) => ctx.on[i]);
+    if (!on.length) add("info", "No control row is ticked as applying to this item. Tick the rows whose scope covers your paragraph.", ["738.4(a)(2)(i)"]);
+    if (cr) for (const r of on) {
+      const res = rowResult(r, dest);
+      if (res === "x") add("block", `${r.col}: “X” for ${dest}. A license is required for ${r.r} reasons unless a License Exception applies.`, ["738.4(a)(2)(ii)(A)"]);
+      else if (res === "none") add("ok", `${r.col}: no “X” for ${dest}. No license is required for ${r.r} reasons.`, ["738.4(a)(2)(ii)(B)"]);
+      else add("warn", `${r.r} is not decided by a Country Chart column here: ${r.chart || r.scope}`, ["738.4(a)(1)", "738.3(a)"]);
+    }
+    return out;
+  }
+
+  function rfcItems(ctx) {
+    const needs = ctx.dest && chartRow(ctx.dest) && ctx.rows.some((r, i) => ctx.on[i] && rowResult(r, ctx.dest) === "x");
+    return [
+      ["1. Classification and License Requirements", [
+        ["class", `The item is classified at paragraph level (${ctx.code}): the heading and the “Items” paragraph of ${ctx.eccn.c} have been read.`, ["738.2(d)(2)(i)", "738.4(a)(1)"]],
+        ["lr", "The whole License Requirements section has been read, including notes. Where it refers to another part of the EAR instead of the Country Chart, that provision has been followed.", ["738.4(a)(1)", "738.3(a)"]],
+        ["ident", "Each Reason for Control that applies to this paragraph, and its Country Chart column identifier (e.g. NS Column 2), has been identified. Rows covering only other paragraphs have been left out.", ["738.4(a)(2)(i)", "738.4(b)(3)", "738.2(d)(2)(ii)(A)", "738.2(d)(2)(ii)(B)"]],
+      ]],
+      ["2. Country Chart", [
+        ["dest", "The destination has been found on the Country Chart. A territory, possession or dependency uses the country it belongs to (e.g. Cayman Islands → United Kingdom; Liechtenstein → Switzerland).", ["738.3(b)"]],
+        ["cells", "For each column identified, the cell for the destination has been checked. An “X” means a license is required for that reason.", ["738.4(a)(2)(ii)", "738.3(c)", "738.3(d)"]],
+        ["fn", "The destination's Country Chart footnotes have been read (shown in the result above).", ["Supp. No. 1 to Part 738"], !!(ctx.dest && RFC.cnotes[ctx.dest])],
+        ["each", "Every applicable Reason for Control has been worked through, not just the first that needs a license, to find the best License Exception and the scope of any license review.", ["738.4(a)(2)(ii)(B)"]],
+      ]],
+      ["3. Outcome", [
+        ["lex", "Each “X” is overcome by a License Exception (the ECCN's list-based exceptions such as LVS, GBS or STA, or others in Part 740), or a license application will be submitted.", ["738.4(a)(2)(ii)(A)"], needs || !ctx.dest],
+        ["gp", "Where no “X” applies: General Prohibitions Four to Ten do not apply (end-use and end-user controls, embargoes, the Entity List and others), and no other part of the EAR imposes a requirement, so the item can go NLR.", ["738.4(a)(2)(ii)(B)"]],
+        ["clear", "Export clearance (Part 758) and recordkeeping (Part 762) requirements are met.", ["738.4(a)(2)(ii)(B)"]],
+      ]],
+    ].map(([h, rows]) => [h, rows.filter(r => r[3] === undefined || r[3])]).filter(([, rows]) => rows.length);
+  }
+
+  function openRfc(id) {
+    const n = byId.ccl.get(id);
+    if (!n || !dlg || !RFC) return;
+    const eccn = n.y === "eccn" ? n : ancestors("ccl", n).find(a => a.y === "eccn");
+    if (!eccn) return;
+    const rows = licRows(eccn), saved = rfcLoad(n.c) || {};
+    const on = saved.on && saved.on.length === rows.length ? saved.on : rows.map(r => rowApplies(r, n.c, eccn.c));
+    rfcCtx = { code: n.c, node: n, eccn, rows, on, dest: saved.dest || "", done: saved.done || {} };
+    const countries = Object.keys(RFC.chart);
+    dlg.innerHTML = `<form method="dialog" class="sta-in">
+      <header class="sta-top">
+        <div><div class="kicker"><span class="pill ccl">EAR · § 738.4</span><span class="pill">Reason for Control</span></div>
+          <h2 id="sta-h">Reason for Control checklist <span class="code">${esc(n.c)}</span></h2>
+          <div class="muted">${esc(trimWords(fullTitle(n), 160))}</div></div>
+        <button class="btn" value="close" aria-label="Close">✕</button>
+      </header>
+      <div class="sta-body">
+        <p class="sta-intro">Each ECCN lists its Reasons for Control and, for each, a Commerce Country Chart column. A license is
+          required when the Country Chart has an “X” for the destination in the column of any reason that applies to your item,
+          unless a License Exception covers it (15 CFR 738.4). Pick the destination, confirm which rows apply to ${esc(n.c)},
+          then verify each step. Ticks are saved in this browser.</p>
+        <h3>Destination</h3>
+        <div class="sta-form"><label>Country
+          <select name="dest"><option value="">Choose a country…</option>${countries.map(c =>
+            `<option${c === rfcCtx.dest ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>
+          <span class="hint">Not listed? A territory, possession or dependency takes the country it belongs to (§ 738.3(b)).</span></label></div>
+        <h3>${esc(eccn.c)} — License Requirements and the Country Chart</h3>
+        <div class="card rfc-tbl-wrap"><table class="rfc-tbl"><thead><tr><th>Applies</th><th>Reason</th><th>Controls</th><th>Column</th><th id="rfc-dest-h">Result</th></tr></thead>
+          <tbody id="rfc-rows"></tbody></table></div>
+        <span class="hint">Pre-ticked: rows for the entire entry${n.y === "item" ? " and rows naming this paragraph or a parent" : ""}. Untick rows that do not cover your item.</span>
+        <h3>Result</h3><div id="sta-screen" aria-live="polite"></div>
+        <div id="rfc-next"></div>
+        <h3>Checklist <span class="muted" id="sta-prog"></span></h3><div id="sta-list"></div>
+        <details class="sta-cite rfc-full"><summary>Full License Requirements text of ${esc(eccn.c)}</summary><div class="text">${linkify(licSection(eccn), "ccl")}</div></details>
+        <p class="sta-foot muted">A screening aid, not legal advice. Country Chart: eCFR ${esc(RFC.meta.date)}, Supp. No. 1 to Part 738.</p>
+      </div>
+      <footer class="sta-bot">
+        <button type="button" class="btn" id="sta-reset">Clear ticks</button>
+        <button type="button" class="btn" id="sta-print">Print</button>
+        <a class="btn" href="https://www.ecfr.gov/on/${esc(RFC.meta.date)}/title-15/part-738/appendix-Supplement%20No.%201%20to%20Part%20738" target="_blank" rel="noopener">Country Chart on eCFR ↗</a>
+        <button class="btn primary" value="close">Done</button>
+      </footer></form>`;
+    rfcRender();
+    const f = dlg.querySelector("form");
+    f.addEventListener("change", e => {
+      const t = e.target;
+      if (t.name === "dest") rfcCtx.dest = t.value;
+      else if (t.name === "row") rfcCtx.on[+t.value] = t.checked;
+      else if (t.name === "chk") { rfcCtx.done[t.value] = t.checked; rfcSave(); $("#sta-prog", dlg).textContent = progressText(); return; }
+      else return;
+      rfcSave(); rfcRender();
+    });
+    f.querySelector("#sta-reset").onclick = () => { rfcCtx.done = {}; rfcSave(); rfcRender(); };
+    f.querySelector("#sta-print").onclick = printDlg;
+    showDlg();
+  }
+
+  function rfcRender() {
+    const { rows, on, dest, eccn } = rfcCtx;
+    const label = { x: "X — license required", none: "No X — NLR for this reason", manual: "Not on the chart: read the text", "": "—" };
+    $("#rfc-dest-h", dlg).textContent = dest ? `Result for ${dest}` : "Result";
+    $("#rfc-rows", dlg).innerHTML = rows.map((r, i) => {
+      const res = on[i] ? rowResult(r, chartRow(dest) ? dest : "") : "";
+      return `<tr class="${on[i] ? "" : "off"}"><td><input type="checkbox" name="row" value="${i}" aria-label="${esc(r.r)} applies"${on[i] ? " checked" : ""}></td>
+        <td><span class="pill rfc" title="${esc(RFC.reasons[r.r] || "")}">${esc(r.r)}</span></td>
+        <td>${esc(r.scope)}</td><td class="code">${esc(r.col || "—")}</td>
+        <td class="res ${res}">${on[i] ? esc(label[res]) : "Does not apply"}</td></tr>`;
+    }).join("");
+    const findings = rfcScreen(rfcCtx);
+    const cr = dest && chartRow(dest);
+    const xs = rows.filter((r, i) => on[i] && rowResult(r, dest) === "x").map(r => r.col);
+    const manual = findings.some(f => f.level === "warn");
+    const verdict = !dest ? ["info", "Choose the destination."]
+      : !cr ? ["block", `${dest} is not decided by the Country Chart: ${RFC.chart[dest]}`]
+      : findings.some(f => f.level === "block") && !xs.length ? ["block", "A license is required for this item to all destinations (see below)."]
+      : xs.length ? ["block", `License required: ${[...new Set(xs)].join(", ")} for ${dest}, unless a License Exception covers each one.`]
+      : manual ? ["warn", `No Country Chart “X” for ${dest}, but resolve the points marked ! before deciding NLR.`]
+      : ["ok", `No license required by the Country Chart for ${dest} (NLR), provided General Prohibitions 4–10 and other EAR requirements do not apply.`];
+    $("#sta-screen", dlg).innerHTML = findingsHtml(verdict, findings);
+    $("#rfc-next", dlg).innerHTML = xs.length && DATA.sta
+      ? `<p class="rfc-next">A license is required. Check whether a License Exception applies: <button type="button" class="btn sta-btn" data-sta="${esc(rfcCtx.node.i)}">STA checklist</button></p>` : "";
+    $("#sta-list", dlg).innerHTML = checklistHtml(rfcItems(rfcCtx), rfcCtx.done);
+    $("#sta-prog", dlg).textContent = progressText();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-rfc]");
+    if (b) openRfc(b.dataset.rfc);
+  });
 
   /* ------------------------------------------------------------------ routing */
   function route() {

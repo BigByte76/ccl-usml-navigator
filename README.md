@@ -25,6 +25,30 @@ cd site && python3 -m http.server 8000   # then open http://localhost:8000
   - DSGL entries carry **SL / VSL** badges when they appear on the Sensitive or Very Sensitive List.
   - An ECCN or paragraph that exists in both the CCL and the DSGL has a **Compare** button that opens the same code
     in the other list.
+- **Reason for Control checklist:** every CCL ECCN and paragraph page has a **Reason for Control checklist** button
+  that works through 15 CFR 738.4 (is a license required?):
+  - choose the destination from the Commerce Country Chart (Supp. No. 1 to Part 738);
+  - each row of the ECCN's License Requirements table is listed with its Country Chart column (e.g. NS 2) and the
+    chart's result for that destination: "X — license required", "No X", or "not on the chart" (EI, UN, CW, or a
+    reference to another section). Rows for the entire entry, or naming the paragraph you are on, are pre-ticked;
+  - the result also flags the destination's chart footnotes, embargoed destinations (Cuba, Iran, North Korea,
+    Syria) and the ECCNs that need a license for every destination (§ 738.3(a)(1));
+  - a checklist of the § 738.4 steps, each with its regulation text, and a link to the STA checklist when a license
+    is required.
+- **STA checklist:** every CCL ECCN and paragraph page has an **STA checklist** button. It opens a checklist for
+  License Exception Strategic Trade Authorization (15 CFR 740.20) for that item:
+  - the ECCN's own "Special Conditions for STA" paragraph, quoted (175 of the 637 ECCNs have one);
+  - the transaction: destination (Country Group A:5 / A:6 from Supp. No. 1 to Part 740), type (tangible, intangible,
+    or a release in one country) and the reasons for control that impose a license requirement, pre-ticked from the
+    ECCN's License Requirements table;
+  - an automatic pre-screen against § 740.20(b) and (c) and § 740.2: barred reasons (EI, SS, SL, CW, MT), excluded
+    ECCNs and paragraphs, A:5 vs A:6 coverage, "600 series" and 9x515 rules, § 740.20(g) approvals, UAE entities;
+  - the checklist itself (classification, destination and parties, "600 series", the § 740.20(d) conditions,
+    records), with each item's regulatory text expandable in place. Ticks are kept in the browser's local storage
+    per code, and the checklist prints on its own.
+
+  It is a screening aid. The rules are hand-written in `site/app.js` (section `STA checklist`) and must be reviewed
+  when § 740.20 or § 740.2 changes.
 - **Definitions:** each list has a glossary with a filter box: EAR Part 772 (324 terms), ITAR Part 120 Subpart C
   (33 sections) and DSGL Division 4 (191 terms).
   - Defined terms in the text are underlined. Hover to preview the definition, click to open it. In the CCL and DSGL
@@ -100,6 +124,33 @@ python3 scripts/build_data.py --date 2026-12-15 --refresh
 Raw downloads are cached in `data/raw/`. The build writes `site/data/{ccl,usml}.json`, plus `.js` copies so the page
 works from `file://`. It then prints counts (as of 2026-11-19: 637 ECCNs / 4,479 CCL paragraphs; 21 USML
 categories / 1,203 paragraphs).
+
+### License Exception STA
+
+`scripts/build_sta.py` downloads `full/<date>/title-15.xml?part=740` (default date 2026-11-24) and writes
+`site/data/sta.{json,js}`: the Country Group A:5 and A:6 lists (with the table's footnotes, e.g. the UAE), and the
+text of § 740.2 and § 740.20 split into paragraphs labelled like `(b)(2)(ii)(A)`. The build stops if a paragraph
+the checklist cites is missing. As of 2026-11-24: 38 A:5 and 8 A:6 countries; 68 paragraphs in § 740.2, 74 in
+§ 740.20.
+
+```sh
+python3 scripts/build_sta.py [--date YYYY-MM-DD] [--refresh]
+```
+
+### Reason for Control and the Country Chart
+
+`scripts/build_rfc.py` downloads `full/<date>/title-15.xml?part=738` (default date 2026-11-25) and writes
+`site/data/rfc.{json,js}`: the Commerce Country Chart (200 destinations × 16 columns, CB 1 … AT 2, with its 10
+footnotes; the embargoed destinations' rows are a single "see part 746" cell, stored as text), the 14 reason for
+control codes from § 738.2(d)(2)(ii)(A), and the text of §§ 738.2–738.4 by paragraph. It reuses the paragraph
+labeller from `build_sta.py`.
+
+```sh
+python3 scripts/build_rfc.py [--date YYYY-MM-DD] [--refresh]
+```
+
+Note: in the eCFR source, Pakistan's chart footnote 8 has the same Crimea text as Ukraine's footnote 9. The build
+reproduces the source as published.
 
 ### Parsing notes
 
