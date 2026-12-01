@@ -965,20 +965,73 @@
       const m = t.match(/^([A-Z]{2})\s+appl(?:y|ies)\b/);
       if (m && RFC.reasons[m[1]]) rows.push({ r: m[1], scope: t.replace(/^[A-Z]{2}\s*/, ""), chart: t, col: colOf(m[1], t) });
     }
+    // n: the row's position among that reason's rows, as in build_data.py's row census key "<ECCN> <reason> <n>"
+    const seen = {};
+    for (const row of rows) { row.n = seen[row.r] = (seen[row.r] || 0) + 1; row.sc = rowScope(row, eccn.c); }
     for (const r of reasons(eccn)) if (!rows.some(x => x.r === r))
-      rows.push({ r, scope: "No row for this reason in the License Requirements table: read the ECCN text.", chart: "", col: null, norow: true });
+      rows.push({ r, scope: "No row for this reason in the License Requirements table: read the ECCN text.", chart: "", col: null, norow: true,
+        sc: { entire: true, codes: [], except: [], described: false, conditional: false } });
     return rows;
   }
-  /* Does a row apply to this paragraph? Rows for the entire entry do (unless an "except" names this paragraph);
-     rows naming this paragraph or a parent do. At ECCN level, rows for only some paragraphs start unticked. */
+  /* Read a row's scope once: {entire, codes, except, described, conditional, cond}. Shorthand after a full code
+     (".c", ".16", "a.2") is expanded. In "(except …)" and later "except" parts, each clause that starts with a code
+     gives exceptions; one that starts with words ("except those … items exported for …") is a description. The main part
+     is read clause by clause (split at ";" and sentence ends), each clause up to its first condition word
+     (meta.ccl.qualifiers), so codes inside a condition never tick a row. A scope that names no code of the ECCN, or
+     holds a range, a bare list letter or a worded exception, is described; one that names codes and then a condition
+     word is conditional, and cond is the scope text from that word. Rules: docs/designs/lble_panel.md, "Reading a
+     row's scope"; build_data.py's row census reads rows the same way. */
+  const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const QUAL_RE = (META.ccl.qualifiers || []).length
+    ? new RegExp(`\\b(?:${META.ccl.qualifiers.map(reEsc).join("|")})\\b`, "i") : null;
+  const COND_EXTRA = new Set(META.ccl.cond_extra || []);
+  const CLAUSE_RE = /;|\.\s+(?=[A-Z])/;
+  function rowScope(row, eccnCode) {
+    const code = `${reEsc(eccnCode)}(?:\\.[0-9a-z]+)*|\\.[0-9a-z]+(?:\\.[0-9a-z]+)*|[a-z]\\.\\d+(?:\\.[0-9a-z]+)*`;
+    const tokRe = new RegExp(`(?<![\\w.])(?:${code})`, "g"), startsCode = new RegExp(`^[\\s,:]*(?:(?:and|or|for)\\s+)?(?:${code})(?![\\w])`);
+    const loose = /\b[a-z](?:\.[0-9a-z]+)*\s+(?:to|through)\s+\.?[a-z](?:\.\d|\b)|(?:,|\band|\bor)\s+[a-z]\b(?!\.)/;
+    const upTo = t => { const q = QUAL_RE && t.match(QUAL_RE); return q ? t.slice(0, q.index) : t; };
+    const clauses = t => t.split(CLAUSE_RE).map(upTo);              // the text read for codes
+    /* codes in some texts; alone: the ECCN's code appeared on its own. An exception part follows a full code in the
+       main part, so its shorthand (".b.5") is read from the ECCN's code (ex). */
+    const read = (texts, ex) => {
+      const codes = []; let prev = ex ? eccnCode : null, alone = false;
+      for (const t of texts) for (const [tok] of t.matchAll(tokRe)) {
+        let c;
+        if (tok === eccnCode) { alone = true; prev = tok; continue; }
+        if (tok.startsWith(eccnCode)) c = tok;
+        else if (!prev) continue;                                  // shorthand with no full code before it
+        else if (/^\.\d+$/.test(tok) && prev !== eccnCode) c = prev.slice(0, prev.lastIndexOf(".")) + tok;
+        else c = eccnCode + (tok[0] === "." ? "" : ".") + tok;
+        codes.push(c); prev = c;
+      }
+      return { codes, alone };
+    };
+    const exParts = [];
+    // cut out "(except …)", keeping the indexes of the rest in step with the scope
+    const text = row.scope.replace(/\(\s*except\b([^)]*)\)/gi, (m, inner) => { exParts.push(inner); return " ".repeat(m.length); });
+    const [main, ...rest] = text.split(/\bexcept\b/i);
+    exParts.push(...rest);
+    const exClauses = exParts.flatMap(t => t.split(CLAUSE_RE)).filter(t => t.trim());
+    const listed = exClauses.filter(t => startsCode.test(t)).map(upTo), worded = exClauses.length > listed.length;
+    const mainText = clauses(main), m = read(mainText), except = read(listed, true).codes;
+    const all = /entire entry/i.test(mainText[0]);
+    const entire = all || (m.alone && !m.codes.length);
+    const described = (!entire && !m.codes.length) || worded || [...mainText, ...listed].some(t => loose.test(t));
+    // the first condition word after the first code named
+    const first = main.search(new RegExp(`(?<![\\w.])${reEsc(eccnCode)}`)), q = first < 0 || !QUAL_RE ? null : main.slice(first).match(QUAL_RE);
+    const named = m.codes.length || m.alone;
+    const conditional = !all && (!!(named && q) || COND_EXTRA.has(`${eccnCode} ${row.r} ${row.n}`));
+    return { entire, codes: m.codes, except, described, conditional, cond: q ? row.scope.slice(first + q.index).trim().replace(/\.$/, "") : "" };
+  }
+  /* Does a row apply to this paragraph? Rows for the entire entry do (unless an exception names this paragraph or a
+     parent); rows naming this paragraph or a parent do. At ECCN level, rows for only some paragraphs start unticked. */
   function rowApplies(row, code, eccnCode) {
+    if (row.norow) return true;
     const chain = [];
     for (let c = code; c && c !== eccnCode; c = c.slice(0, c.lastIndexOf("."))) chain.push(c);
-    if (row.norow) return true;
-    const names = t => chain.some(c => new RegExp(c.replace(/\./g, "\\.") + "(?![.\\w])").test(t));
-    const [main, except = ""] = row.scope.split(/\bexcept\b/i);
-    if (/entire entry/i.test(main)) return !names(except);
-    return names(main);
+    const { entire, codes, except } = row.sc, excepted = chain.some(c => except.includes(c));
+    return !excepted && (entire || chain.some(c => codes.includes(c)));
   }
 
   let rfcCtx = null;
@@ -1010,12 +1063,17 @@
     for (const n of RFC.cnotes[dest] || []) add("warn", `Country Chart footnote ${n} (${dest}): ${RFC.notes[n]}`);
     const on = rows.filter((r, i) => ctx.on[i]);
     if (!on.length) add("info", "No control row is ticked as applying to this item. Tick the rows whose scope covers your paragraph.", ["738.4(a)(2)(i)"]);
-    if (cr) for (const r of on) {
+    if (cr) rows.forEach((r, i) => {
+      if (!ctx.on[i]) return;
       const res = rowResult(r, dest);
-      if (res === "x") add("block", `${r.col}: “X” for ${dest}. A license is required for ${r.r} reasons unless a License Exception applies.`, ["738.4(a)(2)(ii)(A)"]);
+      if (res === "x") {
+        add("block", `${r.col}: “X” for ${dest}. A license is required for ${r.r} reasons unless a License Exception applies.`, ["738.4(a)(2)(ii)(A)"]);
+        // a row ticked by default that covers this item only under a condition (see rowScope)
+        if (ctx.def[i] && r.sc.conditional) add("warn", `${r.r} applies to this item only under this condition in its scope: “${r.sc.cond}”. Untick the row if your item does not meet it.`, ["738.4(a)(2)(i)"]);
+      }
       else if (res === "none") add("ok", `${r.col}: no “X” for ${dest}. No license is required for ${r.r} reasons.`, ["738.4(a)(2)(ii)(B)"]);
       else add("warn", `${r.r} is not decided by a Country Chart column here: ${r.chart || r.scope}`, ["738.4(a)(1)", "738.3(a)"]);
-    }
+    });
     return out;
   }
 
@@ -1047,8 +1105,9 @@
     const eccn = n.y === "eccn" ? n : ancestors("ccl", n).find(a => a.y === "eccn");
     if (!eccn) return;
     const rows = licRows(eccn), saved = rfcLoad(n.c) || {};
-    const on = saved.on && saved.on.length === rows.length ? saved.on : rows.map(r => rowApplies(r, n.c, eccn.c));
-    rfcCtx = { code: n.c, node: n, eccn, rows, on, dest: saved.dest || "", done: saved.done || {} };
+    const def = rows.map(r => rowApplies(r, n.c, eccn.c));      // default ticks, never saved
+    const on = saved.on && saved.on.length === rows.length ? saved.on : [...def];
+    rfcCtx = { code: n.c, node: n, eccn, rows, def, on, dest: saved.dest || "", done: saved.done || {} };
     const countries = Object.keys(RFC.chart);
     dlg.innerHTML = `<form method="dialog" class="sta-in">
       <header class="sta-top">

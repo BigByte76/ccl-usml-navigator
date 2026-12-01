@@ -547,6 +547,129 @@ def parse_itar_defs(x120, ids):
     return root
 
 
+# ---------------------------------------------------------------- License Requirements row census
+# The Reason for Control dialog (site/app.js: licSection, licRows, rowScope) reads each ECCN's License Requirements
+# rows in the browser. This census reads them the same way at build time, so that a new eCFR date cannot change how a
+# row is classed (entire entry / names codes / conditional / described) without a person reading it.
+
+# Condition words: a row that names codes and then one of these covers those codes only under a condition.
+# Shipped to the page as meta.ccl.qualifiers.
+QUALIFIERS = ["when", "if", "that meet", "that exceed", "for items that", "usable in", "unless", "having",
+              "designed for", "capable"]
+# Watch words: in a row that names codes and is not conditional, one of these may hide a condition.
+WATCH = ["provided", "where", "only", "exceed", "meeting", "capable", "whether", "subject to", "in excess"]
+# Rows a person has read and classed as conditional although they hold no condition word ("<ECCN> <reason> <n>").
+COND_EXTRA = set()
+# Rows a person has read and found not conditional despite a watch word.
+ROW_WATCH_OK = {"1C111 NP 1", "1C111 RS 1", "1C351 CW 1", "9A990 AT 2"}
+# The conditional rows of the CCL this build was last checked against (2026-11-19). A difference stops the build.
+COND_ROWS = {
+    "1A007 NP 1",
+    "1B001 NP 1",
+    "1B101 NP 1",
+    "1C002 NP 1",
+    "1C007 MT 1",
+    "1C010 NP 1",
+    "1C011 MT 1",
+    "1C350 CW 1",
+    "2B006 NP 1",
+    "3A001 MT 1",
+    "3A001 NP 1",
+    "3A002 MT 1",
+    "4A001 MT 1",
+    "6A003 RS 1",
+    "6A003 RS 2",
+    "6A005 NP 1",
+    "6A007 MT 1",
+    "7A003 MT 1",
+    "7A005 MT 1",
+    "7A611 MT 1",
+    "7E611 MT 1",
+    "9A515 MT 1",
+    "9A610 MT 1",
+}
+# The Reason for Control codes. Must match rfc.json's "reasons" (scripts/build_rfc.py), which this build does not read.
+REASONS = {"AT", "CB", "CC", "CW", "EI", "FC", "MT", "NP", "NS", "RS", "SI", "SL", "SS", "UN"}
+
+ROW_TR_RE = re.compile(r"<tr>\s*<td>([\s\S]*?)</td>\s*<td>([\s\S]*?)</td>\s*</tr>")   # as app.js licRows
+ROW_P_RE = re.compile(r'<p class="(?:p|fp-1)">([\s\S]*?)</p>')                        # as app.js licRows
+CLAUSE_RE = re.compile(r";|\.\s+(?=[A-Z])")                                            # as app.js CLAUSE_RE
+
+
+def plain(h):
+    """Text of stored HTML, as app.js plain()."""
+    h = re.sub(r"</(p|div|h4|td|th|tr)>", " ", (h or "").replace("<br>", " "))
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", h))).strip()
+
+
+def word_re(words):
+    return re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b", re.I)
+
+
+def lic_rows(h):
+    """(reason, scope text) for each License Requirements row, in app.js licRows order (no placeholder rows)."""
+    m = re.search(r"<b>\s*List Based License Exceptions", h, re.I)
+    sec = h[:h.rfind("<p", 0, m.start())] if m else h        # app.js licSection
+    rows = []
+    for left, _ in ROW_TR_RE.findall(sec):
+        t = plain(left)
+        if re.match(r"[A-Z]{2}\b", t):
+            rows.append((t[:2], re.sub(r"^[A-Z]{2}\s*", "", t)))
+    for p in ROW_P_RE.findall(re.sub(r"<table[\s\S]*?</table>", "", sec)):
+        t = re.sub(r"^Control\(s\):?\s*", "", plain(p))
+        m = re.match(r"([A-Z]{2})\s+appl(?:y|ies)\b", t)
+        if m and m.group(1) in REASONS:
+            rows.append((m.group(1), re.sub(r"^[A-Z]{2}\s*", "", t)))
+    return rows
+
+
+def row_census(ccl):
+    """Class every License Requirements row of the CCL. Returns (counts, problems)."""
+    cond_re, watch_re = word_re(QUALIFIERS), word_re(WATCH)
+    counts = {"entire": 0, "codes": 0, "conditional": 0, "described": 0}
+    cond, problems = set(), []
+
+    def walk(n):
+        if n.get("y") == "eccn":
+            seen = {}
+            for r, scope in lic_rows(n.get("h", "")):
+                seen[r] = seen.get(r, 0) + 1
+                key = f"{n['c']} {r} {seen[r]}"
+                main = re.split(r"\bexcept\b", re.sub(r"\(\s*except\b[^)]*\)", lambda m: " " * len(m.group(0)), scope,
+                                                        flags=re.I), maxsplit=1, flags=re.I)[0]
+                # as app.js rowScope: each clause (split at ";" and sentence ends) is read up to its first condition word
+                clauses = [c[:q.start()] if (q := cond_re.search(c)) else c for c in CLAUSE_RE.split(main)]
+                code_re = re.compile(r"(?<![\w.])" + re.escape(n["c"]) + r"(?![\w])")
+                named = any(code_re.search(c) for c in clauses)
+                first = code_re.search(main)
+                if re.search(r"entire entry", clauses[0], re.I):
+                    counts["entire"] += 1
+                elif not named:
+                    counts["described"] += 1
+                else:
+                    after = main[first.start():]
+                    if cond_re.search(after) or key in COND_EXTRA:
+                        counts["conditional"] += 1
+                        cond.add(key)
+                    else:
+                        counts["codes"] += 1
+                        w = watch_re.search(after)
+                        if w and key not in ROW_WATCH_OK:
+                            problems.append(f"row census: {key} has the watch word “{w.group(0)}” ({scope}): read the "
+                                            "row; add a condition word, or add it to COND_EXTRA or ROW_WATCH_OK")
+        for k in n.get("k", []):
+            walk(k)
+
+    walk(ccl)
+    for k in sorted(cond - COND_ROWS):
+        problems.append(f"row census: {k} is now conditional: read the row; add a condition word, or add it to "
+                        "COND_EXTRA or ROW_WATCH_OK, then update COND_ROWS")
+    for k in sorted(COND_ROWS - cond):
+        problems.append(f"row census: {k} is no longer conditional: read the row; add a condition word, or add it "
+                        "to COND_EXTRA or ROW_WATCH_OK, then update COND_ROWS")
+    return counts, problems
+
+
 def count(node, typ):
     return (1 if node.get("y") == typ else 0) + sum(count(c, typ) for c in node.get("k", []))
 
@@ -603,14 +726,21 @@ def main():
     usml["refs"] = [parse_itar_defs(ET.parse(paths["p120"]).getroot(), ids)] + refs
     usml["crumbs"] = crumbs(p121[:-1]) + crumbs(usml_path)
 
+    problems = []
+    census, found = row_census(ccl)
+    problems += found
+
     meta = {
         "date": d,
         "sources": [u for u, _ in files.values()],
-        "ccl": {"categories": count(ccl, "category"), "eccns": count(ccl, "eccn"), "items": count(ccl, "item")},
+        "ccl": {"categories": count(ccl, "category"), "eccns": count(ccl, "eccn"), "items": count(ccl, "item"),
+                "qualifiers": QUALIFIERS, "cond_extra": sorted(COND_EXTRA), "rows": census},
         "usml": {"categories": count(usml, "category"), "items": count(usml, "item")},
         "defs": {"ccl": count(ccl["refs"][0], "def"), "usml": count(usml["refs"][0], "def")},
     }
     ccl["meta"] = usml["meta"] = meta
+    if problems:
+        raise SystemExit("Build checks failed:\n  " + "\n  ".join(problems))
 
     os.makedirs(OUT, exist_ok=True)
     for name, obj in (("ccl", ccl), ("usml", usml)):

@@ -30,7 +30,9 @@ cd site && python3 -m http.server 8000   # then open http://localhost:8000
   - choose the destination from the Commerce Country Chart (Supp. No. 1 to Part 738);
   - each row of the ECCN's License Requirements table is listed with its Country Chart column (e.g. NS 2) and the
     chart's result for that destination: "X — license required", "No X", or "not on the chart" (EI, UN, CW, or a
-    reference to another section). Rows for the entire entry, or naming the paragraph you are on, are pre-ticked;
+    reference to another section). Rows for the entire entry, or naming the paragraph you are on, are pre-ticked
+    (shorthand such as "6A007.b and .c" or "5A001.b (except .b.5)" is expanded). A pre-ticked row that covers the
+    item only under a condition ("MT applies to 3A002.h when …") and shows X gets a ! finding quoting the condition;
   - the result also flags the destination's chart footnotes, embargoed destinations (Cuba, Iran, North Korea,
     Syria) and the ECCNs that need a license for every destination (§ 738.3(a)(1));
   - a checklist of the § 738.4 steps, each with its regulation text, and a link to the STA checklist when a license
@@ -124,6 +126,24 @@ python3 scripts/build_data.py --date 2026-12-15 --refresh
 Raw downloads are cached in `data/raw/`. The build writes `site/data/{ccl,usml}.json`, plus `.js` copies so the page
 works from `file://`. It then prints counts (as of 2026-11-19: 637 ECCNs / 4,479 CCL paragraphs; 21 USML
 categories / 1,203 paragraphs).
+
+**Row census.** The Reason for Control checklist reads each ECCN's License Requirements rows in the browser
+(`licRows` and `rowScope` in `site/app.js`). So that a new eCFR date cannot change how a row is read without anyone
+noticing, `build_data.py` reads every row the same way and classes it. As of 2026-11-19, of 1,560 rows:
+
+| Class | Rows |
+|---|---|
+| "entire entry" | 1,236 |
+| names codes of the ECCN, no condition | 128 |
+| names codes, then a condition ("when", "if", "that meet", "capable" …): *conditional* | 23 |
+| names no code of the ECCN (*described*) | 173 |
+
+The counts go to `meta.ccl.rows`, and the condition words to `meta.ccl.qualifiers` (the page reads them from there).
+The build stops, listing every problem, when the conditional rows differ from `COND_ROWS` (pinned, one
+`"<ECCN> <reason> <n>"` key per row, `n` counting that reason's rows in the ECCN), or when a row that names codes and
+is not conditional contains a watch word ("only", "provided", "where" …) and is not in `ROW_WATCH_OK`. When it stops,
+read the row; add a condition word, or add the row to `COND_EXTRA` (conditional with no condition word) or
+`ROW_WATCH_OK` (read and not conditional), then update `COND_ROWS`.
 
 ### License Exception STA
 

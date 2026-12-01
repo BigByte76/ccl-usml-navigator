@@ -11,7 +11,26 @@
  "ccl": {
   "categories": 10,
   "eccns": 637,
-  "items": 4479
+  "items": 4479,
+  "qualifiers": [
+   "when",
+   "if",
+   "that meet",
+   "that exceed",
+   "for items that",
+   "usable in",
+   "unless",
+   "having",
+   "designed for",
+   "capable"
+  ],
+  "cond_extra": [],
+  "rows": {
+   "entire": 1236,
+   "codes": 128,
+   "conditional": 23,
+   "described": 173
+  }
  },
  "usml": {
   "categories": 21,
