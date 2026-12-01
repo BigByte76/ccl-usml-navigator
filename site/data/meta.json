@@ -11,7 +11,72 @@
  "ccl": {
   "categories": 10,
   "eccns": 637,
-  "items": 4479
+  "items": 4479,
+  "qualifiers": [
+   "when",
+   "if",
+   "that meet",
+   "that exceed",
+   "for items that",
+   "usable in",
+   "unless",
+   "having",
+   "designed for",
+   "capable"
+  ],
+  "cond_extra": [],
+  "rows": {
+   "entire": 1236,
+   "codes": 128,
+   "conditional": 23,
+   "described": 173
+  },
+  "lb": {
+   "LVS": {
+    "total": 371,
+    "na": 261,
+    "yes": 0,
+    "usd": 68,
+    "other": 42
+   },
+   "GBS": {
+    "total": 371,
+    "na": 342,
+    "yes": 5,
+    "usd": 0,
+    "other": 24
+   },
+   "TSR": {
+    "total": 213,
+    "na": 177,
+    "yes": 10,
+    "usd": 0,
+    "other": 26
+   },
+   "APP": {
+    "total": 5,
+    "na": 2,
+    "yes": 0,
+    "usd": 0,
+    "other": 3
+   },
+   "ENC": {
+    "total": 5,
+    "na": 0,
+    "yes": 0,
+    "usd": 0,
+    "other": 5
+   },
+   "runon": 18,
+   "nosection": 53,
+   "noheading": [
+    "2E018",
+    "6A203",
+    "6B619",
+    "6D619",
+    "6E619"
+   ]
+  }
  },
  "usml": {
   "categories": 21,
