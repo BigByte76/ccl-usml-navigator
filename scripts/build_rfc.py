@@ -20,10 +20,17 @@ Output:
   cnotes   {country: [footnote number, ...]} for countries with footnote markers
   notes    {footnote number: text}
   reasons  {code: name} from § 738.2(d)(2)(ii)(A)
-  text     {"738.2": [[label, html], ...], "738.3": [...], "738.4": [...]}, as in build_sta.py
+  text     {"738.2": [[label, html], ...], "738.3": [...], "738.4": [...]}, as in ecfr_text.py
+
+The build checks that every "738.*" citation in app.js resolves, and stops if a Country Chart footnote names other
+ECCNs than FOOTNOTE_CODES pins (the license exceptions panel was checked against those).
+
+The default --date is ecfr_text.CHART_DATE, the chart build_part740.py reads for its country names. A different
+--date can rename a country against that chart; the panel then shows its country-name note. To move both builds,
+change CHART_DATE.
 
 Usage:
-  python3 scripts/build_rfc.py                    # date 2026-11-25, use cache
+  python3 scripts/build_rfc.py                    # date CHART_DATE (2026-11-25), use cache
   python3 scripts/build_rfc.py --date YYYY-MM-DD --refresh
 """
 import argparse
@@ -35,38 +42,22 @@ import sys
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_data import API, OUT, RAW, fetch, norm_ws, text_of  # noqa: E402
-from build_sta import section_text  # noqa: E402
+from build_data import API, OUT, RAW, fetch, text_of  # noqa: E402
+from ecfr_text import CHART_DATE, check_cites, country_chart, section_text  # noqa: E402
 
 SECTIONS = ("738.2", "738.3", "738.4")
-
-
-def country_chart(supp):
-    table = next(supp.iter("TABLE"))
-    rows = list(table.find("THEAD").iter("TR"))
-    columns = [text_of(th) for th in rows[1].iter("TH")]
-    if not all(re.fullmatch(r"[A-Z]{2} \d", c) for c in columns):
-        raise SystemExit(f"unexpected Country Chart columns: {columns}")
-    chart, cnotes = {}, {}
-    for tr in table.find("TBODY").iter("TR"):
-        cells = list(tr.iter("TD"))
-        first = cells[0]
-        sups = [norm_ws(s.text) for s in first.iter("sup") if norm_ws(s.text)]
-        name = norm_ws((first.text or "") + "".join((c.tail or "") for c in first))
-        if len(cells) == 2:          # embargoed destination: one merged cell such as "See part 746 ..."
-            chart[name] = text_of(cells[1])
-        elif len(cells) == len(columns) + 1:
-            chart[name] = "".join("X" if "X" in text_of(c) else "." for c in cells[1:])
-        else:
-            raise SystemExit(f"Country Chart row with {len(cells)} cells: {text_of(tr)[:80]}")
-        if sups:
-            cnotes[name] = sups
-    notes = {}
-    for tr in table.find("TFOOT").iter("TR"):
-        m = re.match(r"^(\d+)\s+(.*)$", text_of(tr), re.S)
-        if m:
-            notes[m.group(1)] = m.group(2)
-    return columns, chart, cnotes, notes
+ECCN_RE = re.compile(r"\b\d[A-E]\d{3}(?:\.[0-9a-z]+)*")
+# The codes each Country Chart footnote names (2026-11-25 chart; footnotes naming none are absent). Rules in the
+# license exceptions panel were checked against these: a change needs a person to decide whether a rule is needed.
+FOOTNOTE_CODES = {
+    "3": ["0A919"],
+    "6": ["0A998", "1C992", "3A229", "3A231", "3A232", "6A991", "8A992", "8D999"],
+    "7": ["6A003.b.4.b", "9A515.e"],
+    "8": ["5D992.c"],
+    "9": ["5D992.c"],
+    "10": ["0A501", "0A501.y", "0A502", "0A504.i", "0A505.a", "0A506", "0A507", "0A508", "0A509", "0B501", "0B505",
+           "0B505.a", "0D501", "0D505", "0E501", "0E504", "0E505"],
+}
 
 
 def reason_codes(paras):
@@ -79,7 +70,7 @@ def reason_codes(paras):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--date", default="2026-11-25")
+    ap.add_argument("--date", default=CHART_DATE)
     ap.add_argument("--refresh", action="store_true", help="re-download even if cached")
     a = ap.parse_args()
     d = a.date
@@ -97,17 +88,19 @@ def main():
     columns, chart, cnotes, notes = country_chart(supp)
     reasons = reason_codes(text["738.2"])
 
-    # sanity checks: these labels are cited by the checklist in app.js
-    need = {"738.2": ["(d)(2)(i)", "(d)(2)(ii)(A)", "(d)(2)(ii)(B)"],
-            "738.3": ["(a)", "(a)(1)", "(b)", "(c)", "(d)"],
-            "738.4": ["(a)(1)", "(a)(2)(i)", "(a)(2)(ii)", "(a)(2)(ii)(A)", "(a)(2)(ii)(B)", "(b)(3)"]}
-    missing = [f"{s}{l}" for s, ls in need.items() for l in ls if l not in {x[0] for x in text[s]}]
-    if missing:
-        for s in SECTIONS:
-            print(s, [x[0] for x in text[s]], file=sys.stderr)
-        raise SystemExit(f"paragraph labels not found: {missing}")
+    problems = []
+    n_cites, bad = check_cites(text, "738.")
+    print(f"app.js: {n_cites} citations (738.*)")
+    problems += [f"app.js citation does not resolve: {b}" for b in bad]
+    for n in sorted(set(notes) | set(FOOTNOTE_CODES), key=int):
+        codes = sorted(set(ECCN_RE.findall(notes.get(n, ""))))
+        if codes != FOOTNOTE_CODES.get(n, []):
+            problems.append(f"Country Chart footnote {n} now names {', '.join(codes) or 'no ECCN'}; check whether "
+                            "the panel needs a footnote rule, then update FOOTNOTE_CODES")
     if len(reasons) != 14:
-        raise SystemExit(f"expected 14 reason for control codes, found {sorted(reasons)}")
+        problems.append(f"expected 14 reason for control codes, found {sorted(reasons)}")
+    if problems:
+        raise SystemExit("Build checks failed:\n  " + "\n  ".join(problems))
 
     data = {"meta": {"date": d, "sources": [url], "titles": titles}, "columns": columns, "chart": chart,
             "cnotes": cnotes, "notes": notes, "reasons": reasons, "text": text}

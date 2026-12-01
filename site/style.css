@@ -286,7 +286,7 @@ dialog.sta::backdrop { background: rgba(10, 14, 20, .5); overflow: hidden; overs
 .sta-para p { margin: 4px 0; }
 .sta-form { display: grid; gap: 12px; }
 .sta-form label, .sta-form legend { font-weight: 600; font-size: 13.5px; }
-.sta-form select { display: block; margin-top: 4px; width: 100%; max-width: 420px; height: 36px; padding: 0 10px; border-radius: 8px;
+.sta-form select, .sta-form input[name="nv"] { display: block; margin-top: 4px; width: 100%; max-width: 420px; height: 36px; padding: 0 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
 .sta-form fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 0; }
 .sta-form .opt { display: block; font-weight: 400; padding: 2px 0; }
@@ -335,6 +335,35 @@ dialog.sta::backdrop { background: rgba(10, 14, 20, .5); overflow: hidden; overs
 .rfc-tbl td.res.none { color: var(--ccl); }
 .rfc-tbl td.res.manual { color: #7a5b00; }
 @media (prefers-color-scheme: dark) { .rfc-tbl td.res.manual { color: #f1d27a; } }
+.chk-disc { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--note-bg); font-size: 13px; color: var(--ink-2); }
+.sta-form .hint a { color: var(--accent-2); }
+/* List Based License Exceptions panel (inside the Reason for Control result) */
+#lx { margin-top: 14px; border-top: 1px solid var(--line); }
+#lx h4 { margin: 14px 0 6px; font-size: 14px; color: var(--ink-2); }
+.lx-legend, .lx-dates, .lx-file, .lx-src { font-size: 12.5px; color: var(--ink-3); }
+.lx-file { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lx-note, .lx-none { padding: 8px 12px; border-radius: 8px; background: #fff3cd; color: #7a5b00; font-size: 13.5px; }
+.lx-intro { margin: 0 0 6px; font-size: 13.5px; color: var(--ink-2); }
+.lx-ex { margin-top: 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.lx-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border-radius: 8px; background: var(--line-2); font-size: 14px; }
+.lx-head .ico { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--bg); }
+.lx-head .lx-status { margin-left: auto; font-weight: 600; }
+.lx-head.ok { background: var(--ccl-bg); color: var(--ccl); }
+.lx-head.block { background: var(--usml-bg); color: var(--usml); }
+.lx-head.warn { background: #fff3cd; color: #7a5b00; }
+.lx-head .muted { color: inherit; opacity: .8; }
+.lx-line { margin: 8px 0 2px; padding: 8px 12px; border-left: 3px solid var(--line); background: var(--note-bg); border-radius: 0 6px 6px 0; font-size: 13.5px; }
+.lx-line p { margin: 2px 0; }
+.lx-hidden, .lx-limits { margin-top: 14px; font-size: 13.5px; }
+.lx-hidden > summary, .lx-limits > summary { cursor: pointer; font-weight: 600; }
+.lx-hidden ul, .lx-limits ul, .lx-other ul { margin: 6px 0; padding-left: 18px; }
+.lx-hidden li, .lx-limits li, .lx-other li { margin: 4px 0; }
+.lx-other, .lx-next { font-size: 13.5px; }
+.lx-other a, .lx-next a, .lx-limits a, .lx-none a, .sta-sec a { color: var(--accent-2); }
+@media (prefers-color-scheme: dark) {
+  .lx-note, .lx-none, .lx-head.warn { background: #3a3012; color: #f1d27a; }
+}
+@media (max-width: 600px) { .lx-head .lx-status { margin-left: 0; flex-basis: 100%; } }
 .rfc-next { margin: 10px 0 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 .rfc-full { margin-top: 18px; }
 .rfc-full > summary { font-family: var(--sans); }

@@ -120,7 +120,8 @@ def short_title(s, n=220):
 
 
 class Node(dict):
-    """i=id, c=code, t=title, h=html, k=children, p=post-children html, y=type, s=SME flag"""
+    """i=id, c=code, t=title, h=html, k=children, p=post-children html, y=type, s=SME flag,
+    lb=license exception lines (CCL eccn nodes only: {LVS|GBS|TSR|APP|ENC: {h, s, n?}}, see add_lb)"""
 
     def __init__(self, id, code, title, typ, html_=""):
         super().__init__(i=id, c=code, t=title, y=typ)
@@ -670,6 +671,235 @@ def row_census(ccl):
     return counts, problems
 
 
+# ---------------------------------------------------------------- License Exception lines (lb)
+# Each ECCN's "List Based License Exceptions" lines (LVS, GBS, TSR, APP, ENC), collected from the ECCN's stored HTML
+# so that the page's List Based License Exceptions panel can quote and screen them. See README, "CCL and USML".
+LB_KEYS = ("LVS", "GBS", "TSR", "APP", "ENC")
+LB_LABEL = re.compile(r"^(LVS|GBS|TSR|APP|ENC):\s*")
+P_RE = re.compile(r"<p\b[^>]*>([\s\S]*?)</p>")
+OTHER_LABEL = re.compile(r"^\s*<i>\s*[A-Z][A-Z/]{1,9}:\s*</i>")   # another exception's label, e.g. NAC/ACA:, ACM:, STA:
+# Software / technology entries whose lines are only LVS and GBS N/A (no TSR line).
+LB_NO_TSR = {"0D977", "0E977"}
+# ECCNs whose LVS, GBS and TSR lines are all N/A today, because a § 740.2 paragraph bars them; the panel has no
+# tested rule for a live line on them. A line other than N/A stops the build.
+LB_HIDDEN = {**{e: "740.2(a)(25)" for e in ("1B999", "2A992", "2B999", "3A992", "3A999", "6A996")},
+             **{e: "740.2(a)(8)" for e in ("2A983", "2A984", "2D983", "2D984", "2E983", "2E984")},
+             **{e: "740.2(a)(13)" for e in ("9D610", "9D619", "9E610", "9E619")},
+             "0A983": "740.2(a)(10)"}
+
+
+def lb_state(text):
+    t = re.sub(r"\s+", " ", text.replace("\xa0", " ")).strip()
+    if re.fullmatch(r"N/A\.?", t):
+        return "na", None
+    if re.fullmatch(r"Yes\.?", t):
+        return "yes", None
+    m = re.fullmatch(r"\$([\d,]+)\.?", t)
+    if m:
+        return "usd", int(m.group(1).replace(",", ""))
+    return "other", None
+
+
+def lb_lines(h):
+    """(lines, heading_found). lines: {key: {"h", "s", "n"?}} for the labelled paragraphs in h, or None if there is
+    none. A line takes the following adjacent paragraphs until the next labelled paragraph, a paragraph containing
+    <b>, one starting "Special Conditions for STA", one starting with another exception's italic label, or anything
+    that is not a <p> (a note or a table)."""
+    heading = bool(re.search(r"<b>[^<]*List Based License Exceptions", h, re.I))
+    paras = list(P_RE.finditer(h))
+    lines, cur, runon, last_end = {}, None, False, None
+    for m in paras:
+        t = plain(m.group(1))
+        lab = LB_LABEL.match(t)
+        adjacent = last_end is not None and not h[last_end:m.start()].strip()
+        if lab and lab.group(1) not in lines:
+            if cur:
+                lines[cur[0]] = (cur[1], cur[2], runon)
+            cur, runon = [lab.group(1), m.group(0), t[lab.end():]], False
+        elif cur and adjacent and not lab and "<b>" not in m.group(1) and not t.startswith("Special Conditions for STA") \
+                and not OTHER_LABEL.match(m.group(1)):
+            cur[1] += h[last_end:m.end()]       # keep the whitespace, so the line stays a substring of h
+            runon = True
+        elif cur:
+            lines[cur[0]] = (cur[1], cur[2], runon)
+            cur = None
+        last_end = m.end()
+    if cur:
+        lines[cur[0]] = (cur[1], cur[2], runon)
+    if not lines:
+        return None, heading
+    out = {}
+    for k, (hh, first, ro) in lines.items():
+        s, n = ("other", None) if ro else lb_state(first)
+        out[k] = {"h": hh, "s": s, **({"n": n} if n is not None else {})}
+    return out, heading
+
+
+def add_lb(ccl):
+    """Set node["lb"] on every ECCN node; return the counts for meta.ccl.lb."""
+    counts = {k: {"total": 0, "na": 0, "yes": 0, "usd": 0, "other": 0} for k in LB_KEYS}
+    counts.update(runon=0, nosection=0, noheading=[])
+
+    def walk(n):
+        if n.get("y") == "eccn":
+            lines, heading = lb_lines(n.get("h", ""))
+            n["lb"] = lines or {}
+            if not lines:
+                counts["nosection"] += 1
+            else:
+                if not heading:
+                    counts["noheading"].append(n["c"])
+                for k, line in lines.items():
+                    counts[k]["total"] += 1
+                    counts[k][line["s"]] += 1
+                    counts["runon"] += line["h"].count("<p") > 1
+        for k in n.get("k", []):
+            walk(k)
+
+    walk(ccl)
+    return counts
+
+
+def check_lb_shape(ccl):
+    """The checks on the collected lines (README, "CCL and USML"). Returns the failures."""
+    problems = []
+
+    def walk(n):
+        if n.get("y") == "eccn":
+            c, h, lb = n["c"], n.get("h", ""), n.get("lb", {})
+            if lb:
+                # label check: every label in the block starts a collected line
+                first = min(h.find(line["h"]) for line in lb.values())
+                found = len(re.findall(r"\b(?:LVS|GBS|TSR|APP|ENC):", plain(h[first:])))
+                if found != len(lb):
+                    problems.append(f"{c}: label not collected ({found} labels, {len(lb)} lines collected)")
+                if c[1] in "ABC" and not ("LVS" in lb and "GBS" in lb):
+                    problems.append(f"commodity entry lacks a line: {c}")
+                if c[1] in "DE" and "TSR" not in lb and c not in LB_NO_TSR:
+                    problems.append(f"software or technology entry lacks a TSR line: {c}")
+            if re.search(r"\bSS appl(?:y|ies)\b", plain(h)) and any(k in lb for k in ("LVS", "GBS", "TSR")):
+                problems.append(f"SS entry {c} has an LVS/GBS/TSR line: add a short-supply rule to the panel")
+            for k in ("LVS", "GBS", "TSR"):
+                line = lb.get(k)
+                if not line or line["s"] == "na":
+                    continue
+                para = LB_HIDDEN.get(c) or ("740.2(a)(13)" if c[2] == "6" and k != "LVS" else None)
+                if para:
+                    problems.append(f"{c} has a live {k} line: {plain(line['h'])}; § {para}: add a panel rule and "
+                                    "cases, then update LB_HIDDEN")
+        for k in n.get("k", []):
+            walk(k)
+
+    walk(ccl)
+    return problems
+
+
+# ---------------------------------------------------------------- app.js scan
+APP_JS = os.path.join(ROOT, "site", "app.js")
+JS_KEYWORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof",
+               "yield", "await"}
+
+
+def app_js_strings(path=APP_JS):
+    """The contents of every string literal in app.js outside comments, in source order. A single-pass lexer: app.js
+    has "https://" inside strings, quote characters inside regex literals and templates nested in templates, which a
+    strip-comments-then-match-quotes approach pairs wrongly. Template text is collected piece by piece between its
+    ${…} parts, and each ${…} is scanned as code, so strings nested in it are collected too."""
+    src = open(path, encoding="utf-8").read()
+    out, n = [], len(src)
+
+    def code(i, in_template):
+        depth, prev = 0, ""                   # prev: the previous significant token, to tell a regex from a division
+        while i < n:
+            c = src[i]
+            if c in " \t\r\n":
+                i += 1
+            elif src.startswith("//", i):
+                j = src.find("\n", i)
+                i = n if j < 0 else j
+            elif src.startswith("/*", i):
+                i = src.index("*/", i) + 2
+            elif c in "'\"":
+                j, buf = i + 1, []
+                while src[j] != c:
+                    step = 2 if src[j] == "\\" else 1
+                    buf.append(src[j:j + step])
+                    j += step
+                out.append("".join(buf))
+                i, prev = j + 1, "str"
+            elif c == "`":
+                i, prev = template(i + 1), "str"
+            elif c == "/" and (prev == "" or prev in JS_KEYWORDS or (len(prev) == 1 and prev in "(,=:[!&|?{};+-*%<>~^")):
+                j, cls = i + 1, False
+                while True:
+                    d = src[j]
+                    if d == "\\":
+                        j += 2
+                        continue
+                    if d == "[":
+                        cls = True
+                    elif d == "]":
+                        cls = False
+                    elif d == "/" and not cls:
+                        break
+                    j += 1
+                i = j + 1
+                while i < n and src[i].isalpha():
+                    i += 1
+                prev = "re"
+            else:
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    if in_template and depth == 0:
+                        return i + 1
+                    depth -= 1
+                m = re.match(r"[A-Za-z_$][\w$]*|\d[\w.]*", src[i:i + 80])
+                if m:
+                    prev = m.group()
+                    i += len(prev)
+                else:
+                    prev = c
+                    i += 1
+        return i
+
+    def template(i):
+        buf = []
+        while src[i] != "`":
+            if src[i] == "\\":
+                buf.append(src[i:i + 2])
+                i += 2
+            elif src.startswith("${", i):
+                out.append("".join(buf))
+                buf = []
+                i = code(i + 2, True)
+            else:
+                buf.append(src[i])
+                i += 1
+        out.append("".join(buf))
+        return i + 1
+
+    code(0, False)
+    return out
+
+
+def check_app_codes(ccl):
+    """Every quoted ECCN-shaped code in app.js must be a CCL node's code or the parent of one. Returns
+    (count of distinct codes, failures)."""
+    codes = sorted({s for s in app_js_strings() if re.fullmatch(r"\d[A-E]\d{3}(?:\.[0-9a-z]+)*", s)})
+    have = set()
+
+    def walk(n):
+        if n.get("c"):
+            have.add(n["c"])
+        for k in n.get("k", []):
+            walk(k)
+
+    walk(ccl)
+    bad = [c for c in codes if c not in have and not any(h.startswith(c + ".") for h in have)]
+    return len(codes), ([f"app.js code not in the CCL: {', '.join(bad)}; check the code or the CCL"] if bad else [])
+
+
 def count(node, typ):
     return (1 if node.get("y") == typ else 0) + sum(count(c, typ) for c in node.get("k", []))
 
@@ -729,12 +959,18 @@ def main():
     problems = []
     census, found = row_census(ccl)
     problems += found
+    lb_counts = add_lb(ccl)
+    problems += check_lb_shape(ccl)
+    n_codes, found = check_app_codes(ccl)
+    problems += found
+    n_cites = len({s for s in app_js_strings() if re.match(r"7\d\d\.\d", s)})
+    print(f"app.js: {n_cites} citations, {n_codes} codes")
 
     meta = {
         "date": d,
         "sources": [u for u, _ in files.values()],
         "ccl": {"categories": count(ccl, "category"), "eccns": count(ccl, "eccn"), "items": count(ccl, "item"),
-                "qualifiers": QUALIFIERS, "cond_extra": sorted(COND_EXTRA), "rows": census},
+                "qualifiers": QUALIFIERS, "cond_extra": sorted(COND_EXTRA), "rows": census, "lb": lb_counts},
         "usml": {"categories": count(usml, "category"), "items": count(usml, "item")},
         "defs": {"ccl": count(ccl["refs"][0], "def"), "usml": count(usml["refs"][0], "def")},
     }
