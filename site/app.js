@@ -622,8 +622,11 @@
   // the latter). Regulatory text quoted in them comes from data/part740.js (Part 740) and data/rfc.js (Part 738),
   // split into paragraphs keyed by label. Citation strings such as "740.3(d)" are checked by the builds, so write
   // each one out in full (never assembled from pieces).
+  // Optional extras, switched in features.js (all on when it is missing) and only when their data is loaded.
+  const FEAT = Object.assign({ rfc: true, sta: true, lx: true }, window.__FEATURES__ || {});
   const P740 = DATA.part740 || null;
-  const RFC = DATA.rfc || null;
+  const RFC = FEAT.rfc && DATA.rfc || null;
+  const LX_ON = !!(FEAT.lx && RFC && P740);
   const REG = {};                       // "740.20" -> {paras, date}
   for (const d of [P740, RFC]) if (d) for (const [sec, paras] of Object.entries(d.text)) REG[sec] = { paras, date: d.meta.date };
   const DISCLAIMER = "<b>Screening aid only, not legal advice.</b> Results must be verified by a compliance officer against the current eCFR text and the item's classification before any export, reexport or transfer.";
@@ -710,7 +713,7 @@
     return out;
   }
 
-  const dlg = P740 || RFC ? document.createElement("dialog") : null;
+  const dlg = (FEAT.sta && P740) || RFC ? document.createElement("dialog") : null;
   if (dlg) {
     dlg.id = "chkdlg";
     dlg.className = "sta";
@@ -744,7 +747,7 @@
   // and the regulatory text quoted for each citation come from data/part740.js (scripts/build_part740.py); the
   // rules and questions below are written from § 740.20, § 740.2 and Supp. No. 1 to Part 740. The § 740.2 code
   // lists are shared with the license exceptions panel (LX_740_2, checklist dialog section).
-  const STA = P740;
+  const STA = FEAT.sta ? P740 : null;
   const A5 = new Set(STA ? STA.groups["A:5"] : []), A6 = new Set(STA ? STA.groups["A:6"] : []);
   const STA_C1 = new Set(["NS", "CB", "NP", "RS", "CC", "SI"]);       // § 740.20(c)(1)(i)
   const STA_BARRED = new Set(["EI", "SS", "SL", "CW"]);               // § 740.20(b)(2)(iii)
@@ -1485,9 +1488,9 @@
       : manual ? ["warn", `No Country Chart “X” for ${dest}, but resolve the points marked ! before deciding NLR.`]
       : ["ok", `No license required by the Country Chart for ${dest} (NLR), provided General Prohibitions 4–10 and other EAR requirements do not apply.`];
     $("#sta-screen", dlg).innerHTML = findingsHtml(verdict, findings);
-    $("#rfc-next", dlg).innerHTML = (xs.length && P740
+    $("#rfc-next", dlg).innerHTML = (xs.length && STA
       ? `<p class="rfc-next">A license is required. Check whether a License Exception applies: <button type="button" class="btn sta-btn" data-sta="${esc(rfcCtx.node.i)}">STA checklist</button></p>` : "")
-      + (dest && verdict[0] !== "ok" ? `<div id="lx"></div>` : "");
+      + (LX_ON && dest && verdict[0] !== "ok" ? `<div id="lx"></div>` : "");
     lxRender();
     $("#sta-list", dlg).innerHTML = checklistHtml(rfcItems(rfcCtx), rfcCtx.done);
     $("#sta-prog", dlg).textContent = progressText();

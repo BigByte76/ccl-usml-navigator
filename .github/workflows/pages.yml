@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
+    inputs:
+      edition:
+        description: "Which extras to publish (full: all; rfc: Reason for Control checklist only; core: none)"
+        type: choice
+        options: [full, rfc, core]
+        default: full
 
 permissions:
   contents: read
@@ -28,6 +34,25 @@ jobs:
       # diffs and other tools, but are not deployed (about 5 MB the site never reads).
       - name: Stage site without JSON data copies
         run: rsync -a --exclude 'data/*.json' site/ _site/
+      # The optional extras (README, "Optional extras") are switched by features.js. A manual run picks the
+      # edition; a push uses the repository variable SITE_EDITION, or "full" when it is not set. Data files that
+      # only switched-off extras read are left out, with their <script> tags.
+      - name: Choose the extras
+        env:
+          EDITION: ${{ inputs.edition || vars.SITE_EDITION || 'full' }}
+        run: |
+          case "$EDITION" in
+            full) flags='{ rfc: true, sta: true, lx: true }'; drop='' ;;
+            rfc)  flags='{ rfc: true, sta: false, lx: false }'; drop='part740' ;;
+            core) flags='{ rfc: false, sta: false, lx: false }'; drop='part740 rfc' ;;
+            *) echo "Unknown edition: $EDITION (use full, rfc or core)"; exit 1 ;;
+          esac
+          echo "window.__FEATURES__ = $flags;" > _site/features.js
+          for f in $drop; do
+            rm _site/data/$f.js
+            sed -i "/data\/$f\.js/d" _site/index.html
+          done
+          echo "Edition $EDITION: $flags; left out: ${drop:-nothing}"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

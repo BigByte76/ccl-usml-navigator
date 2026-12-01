@@ -86,6 +86,29 @@ cd site && python3 -m http.server 8000   # then open http://localhost:8000
 - Related provisions are included: § 774.1, CCL Supplements 2–7 and § 121.0.
 - A side tree, keyboard shortcuts (`/` to search, ↑ ↓ Enter), dark mode, mobile layout and print styles.
 
+## Optional extras
+
+The Reason for Control checklist, the STA checklist and the List Based License Exceptions panel are extras on top of
+the CCL / USML / DSGL browser. They are switched in `site/features.js`:
+
+```js
+window.__FEATURES__ = { rfc: true, sta: true, lx: true };
+```
+
+| Switch | Extra | Needs |
+|---|---|---|
+| `rfc` | Reason for Control checklist on CCL pages | `data/rfc.js` |
+| `sta` | STA checklist on CCL pages | `data/part740.js` |
+| `lx` | License exceptions panel in the Reason for Control result | `rfc` on, and `data/part740.js` |
+
+An extra is also off when its data file is not loaded, and all are on when `features.js` is missing. Turning one off
+hides its buttons and dialog; nothing else on the page changes.
+
+The GitHub Pages deploy publishes one of three editions and rewrites `features.js` for it: `full` (all extras),
+`rfc` (Reason for Control checklist only; `part740.js` is left out) or `core` (no extras; `rfc.js` and `part740.js`
+are left out). A manual run of the workflow asks for the edition; a push uses the repository variable `SITE_EDITION`
+(Settings → Secrets and variables → Actions → Variables), or `full` when it is not set.
+
 ## Data and refreshing it
 
 ### DSGL

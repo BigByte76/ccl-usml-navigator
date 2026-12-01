@@ -69,5 +69,10 @@ reads each ECCN's lines from its `lb` key. `build_rfc.py` and `build_part740.py`
 build reads another's output. `build_data.py` also runs a row census that must agree with `rowScope` in `app.js`
 (see README, "Row census").
 
+**Optional extras:** `site/features.js` sets `window.__FEATURES__ = {rfc, sta, lx}`; `app.js` reads it as `FEAT`
+(all on when missing) and turns an extra on only when its data is also loaded (`RFC`, `STA`, `LX_ON` in the
+`checklist dialog` and `STA checklist` sections). Keep new extras behind a switch the same way.
+
 **Deploy:** `.github/workflows/pages.yml` publishes `site/` (minus `data/*.json`) to GitHub Pages on pushes to
-`main` that touch `site/`.
+`main` that touch `site/`, as the edition chosen by a manual run or by the `SITE_EDITION` repository variable
+(`full`, `rfc` or `core`; default `full`). It rewrites `features.js` and leaves out data files no enabled extra reads.
