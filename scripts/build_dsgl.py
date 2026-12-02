@@ -161,6 +161,21 @@ GROUP_NAMES = {"A": "Systems, Equipment and Components", "B": "Test, Inspection 
 CAT5_PARTS = {"1": "Telecommunications", "2": "\u201cInformation security\u201d"}
 REL = re.compile(r"^([a-z]|\d{1,2})\.(?!\d)\s*((?:(?:[a-z]|\d{1,2})\.(?!\d)\s*)*)")
 NOTEISH = re.compile(r"^(Note|N\.\s?B\.|NB|Technical Note|Technical Notes|Technical note|Nota|Notes)\b", re.I)
+# An absolute code printed without its category digit ("A. 002. o. 3." for 8A002.o.3).
+NO_CAT = re.compile(r"^([A-E])\.\s*(\d{3})\.")
+
+# Relative labels that continue a list at more than one depth (after "c.3.b.3.", a "4." could be c.3.b.4 or c.4).
+# place() takes the deepest. Each such placement was read against the source; one that is not listed here stops the
+# build. PLACE_FIX: deepest code -> the code the source means, because the source goes back to the outer list.
+# PLACE_OK: the deepest is right.
+PLACE_FIX = {"ML8.c.3.b.4": "ML8.c.4", "6A005.e.3.b.3.c": "6A005.e.3.c"}
+PLACE_OK = {"1C007.c.1.b.1.c", "1C111.c.6.d", "5B001.b.2.c", "6A001.a.1.a.2.b.4.c", "6A001.a.2.a.3", "6A001.a.2.e.3",
+            "6A001.a.2.g.3", "6A003.b.2.c", "6A003.b.4.c", "6A108.b.2.c", "ML6.b.1.c", "ML8.h.1.i", "ML9.a.2.d.3"}
+# Codes completed from the current category (NO_CAT). A difference stops the build.
+NO_CAT_CODES = {"8A002.o.3"}
+# Counts of this source (F2024L01024 as made). A difference stops the build.
+EXPECT = {"ml": 30, "du_categories": 10, "du_entries": 380, "items": 3458, "defs": 191, "sl": 134, "vsl": 55}
+TITLE = "Defence and Strategic Goods List 2024"
 
 
 def labs(s):
@@ -198,6 +213,8 @@ def parse(dom, ids):
     last = None               # node receiving loose content
     note_open = False         # inside a note's own a./b./1. list
     note_stack = []           # label paths of open note lists (innermost last)
+    ambiguous = []            # deepest codes of placements that fit at more than one depth
+    no_cat = []               # codes completed from the current category
 
     def note_fit(lab, more):
         """Place a label in the innermost open note list it fits; True if it fits one."""
@@ -217,10 +234,17 @@ def parse(dom, ids):
             return [lab] if lab == first_of(0, nf) or lab == "a" else None
         if lab == first_of(len(cur), nf if not is_note else not is_letter(cur[0])):
             return cur + [lab]
-        for d in range(len(cur) - 1, -1, -1):
-            if succ(cur[d]) == lab:
-                return cur[:d] + [lab]
-        return None
+        hits = [d for d in range(len(cur) - 1, -1, -1) if succ(cur[d]) == lab]     # deepest first
+        if not hits:
+            return None
+        if is_note or len(hits) == 1:
+            return cur[:hits[0]] + [lab]
+        code = lambda d: entry["c"] + "." + ".".join(cur[:d] + [lab])
+        deepest = code(hits[0])
+        ambiguous.append((deepest, [code(d) for d in hits[1:]]))
+        want = PLACE_FIX.get(deepest)
+        d = next((d for d in hits if code(d) == want), hits[0])
+        return cur[:d] + [lab]
 
     cur_part = [None]
 
@@ -336,6 +360,11 @@ def parse(dom, ids):
             if m and not DU_ABS.match(raw) and cat is not None and len(raw) < 90 and cat["i"] == f"C{m.group(1)}":
                 grp = make_group(m.group(1), m.group(2), m.group(3), m.group(4).strip())
                 entry = None; last = grp; note_open = False; continue
+            m = NO_CAT.match(raw)
+            if m and not noteish and entry is not None and entry["c"] == f"{cat['i'][1:]}{m.group(1)}{m.group(2)}":
+                # "A. 002. o. 3." inside 8A002: the source left out the category digit
+                raw, h_inline = f"{cat['i'][1:]}. {raw}", f"{cat['i'][1:]}. {h_inline}"
+                no_cat.append(entry["c"] + "." + ".".join(labs(DU_ABS.match(raw).group(4))))
             m = DU_ABS.match(raw)
             if m and not noteish:
                 code = f"{m.group(1)}{m.group(2)}{m.group(3)}"
@@ -447,7 +476,7 @@ def parse(dom, ids):
     tidy(root)
     for r in refs:
         tidy(r)
-    return root, refs
+    return root, refs, ambiguous, no_cat
 
 
 def li_label(b):
@@ -486,6 +515,35 @@ def count(node, typ):
     return (1 if node.get("y") == typ else 0) + sum(count(c, typ) for c in node.get("k", []))
 
 
+def check(root, refs, meta, ambiguous, no_cat):
+    """The build checks (README, "DSGL"). Returns the failures."""
+    problems = []
+    for k, want in EXPECT.items():
+        got = len(meta.get(k, [])) if k in ("sl", "vsl") else meta.get(k)
+        if got != want:
+            problems.append(f"count {k}: {got}, expected {want}: read the source change, then update EXPECT")
+    codes = set()
+
+    def walk(n):
+        codes.add(n["c"])
+        for k in n.get("k", []):
+            walk(k)
+
+    walk(root)
+    # A placement needs reading only if a shallower slot it could take stays empty: when every shallower code is a
+    # paragraph elsewhere in the tree, the deepest is the only place left.
+    review = {deep for deep, alts in ambiguous if deep in PLACE_FIX or any(a not in codes for a in alts)}
+    for c in sorted(review - set(PLACE_FIX) - PLACE_OK):
+        problems.append(f"{c}: its label also fits a shallower list: read the source, then add it to PLACE_FIX or PLACE_OK")
+    for c in sorted((set(PLACE_FIX) | PLACE_OK) - review):
+        problems.append(f"{c}: no longer placed by a choice of depth: remove it from PLACE_FIX or PLACE_OK")
+    if set(no_cat) != NO_CAT_CODES:
+        problems.append(f"codes completed from their category: {sorted(no_cat)}, expected {sorted(NO_CAT_CODES)}")
+    for c in sorted((set(PLACE_FIX.values()) | NO_CAT_CODES) - codes):
+        problems.append(f"{c}: expected paragraph missing from the tree")
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--refresh", action="store_true")
@@ -493,9 +551,12 @@ def main():
     dest = os.path.join(RAW, "document_1.html")
     fetch(DOC, dest, a.refresh)
     dom = Dom()
-    dom.feed(open(dest, encoding="utf-8").read())
+    src = open(dest, encoding="utf-8").read()
+    if TITLE not in src:
+        raise SystemExit(f"{dest} is not the DSGL text (no \"{TITLE}\"): delete it, or run with --refresh")
+    dom.feed(src)
     ids = Ids()
-    root, refs = parse(dom, ids)
+    root, refs, ambiguous, no_cat = parse(dom, ids)
     root["refs"] = refs
     root["crumbs"] = [{"label": "Defence and Strategic Goods List 2024", "desc": "F2024L01024 (as made)", "type": "instrument"}]
     meta = {
@@ -516,6 +577,9 @@ def main():
     if "All of Category 0" in next((r.get("h", "") for r in refs if r["c"] == "VSL"), ""):
         meta["vsl_cat0"] = True
     root["meta"] = meta
+    problems = check(root, refs, meta, ambiguous, no_cat)
+    if problems:
+        raise SystemExit("Build checks failed:\n  " + "\n  ".join(problems))
     blob = json.dumps(root, ensure_ascii=False, separators=(",", ":"))
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "dsgl.json"), "w") as f:

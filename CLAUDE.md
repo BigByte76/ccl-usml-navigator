@@ -14,7 +14,7 @@ a single vanilla-JS page (`site/`) renders them. README.md documents features an
 There is no package manager, build tool, linter or test suite. Python scripts use only the standard library.
 
 ```sh
-python3 scripts/build_data.py                         # CCL + USML (default eCFR date 2026-11-19, cached downloads)
+python3 scripts/build_data.py                         # CCL + USML (default eCFR date 2026-11-30, cached downloads)
 python3 scripts/build_data.py --date YYYY-MM-DD --refresh
 python3 scripts/build_dsgl.py [--refresh]             # DSGL
 cd site && python3 -m http.server 8000                # or just open site/index.html (works from file://)
@@ -48,7 +48,8 @@ tables) lives in `dsgl.js` under `meta`.
   numerals vs letters resolved by context.
 - `build_dsgl.py` parses a Word-exported HTML file whose styles don't reliably encode depth, so it rebuilds the tree
   from the labels: absolute codes fix the position, relative labels alternate letter/number by level, and lettered
-  lists inside Notes are kept inside the note.
+  lists inside Notes are kept inside the note. A label that fits at more than one depth goes to the deepest unless
+  `PLACE_FIX` says otherwise; the build stops on unreviewed ones (`PLACE_OK`) and on counts that differ from `EXPECT`.
 
 **Front end** (`site/app.js`, one IIFE, sections marked `/* ---- name */`): on load it walks every tree to build
 `byId`/`parentOf` maps per source, a `codeMap` (normalised code → nodes, used for "Go to" jumps and CCL↔DSGL

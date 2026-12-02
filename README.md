@@ -69,10 +69,19 @@ The DSGL source is a Word export, and its paragraph styles do not reliably show 
 the tree from the labels themselves:
 - Absolute codes (`3. A. 001. a. 2.`, `ML10. c.`) fix the position exactly.
 - Relative labels (`a.`, `1.`) alternate letter/number by level. Each one is placed as the first child of the
-  current paragraph or as the next sibling of an ancestor.
+  current paragraph or as the next sibling of an ancestor. When it could be the next sibling at more than one depth
+  (after `c.3.b.3.`, a `4.` could be `c.3.b.4` or `c.4`), the deepest is taken, except for the codes in `PLACE_FIX`
+  (`ML8.c.4` Hydrazine and `6A005.e.3.c` MLDs, where the source goes back to the outer list).
+- An absolute code printed without its category digit (`A. 002. o. 3.` inside 8A002) is completed from the category.
 - Auto-numbered Word lists get their implied labels back.
 - Notes and Technical Notes that introduce their own lettered lists ("does not apply to the following: a. … b. …")
   are tracked separately, so those lists stay inside the note.
+
+The build stops, listing every problem, when the cached file is not the DSGL text; when a count differs from `EXPECT`
+(30 ML entries, 10 categories, 380 dual-use entries, 3,458 paragraphs, 191 definitions, 134 SL and 55 VSL codes);
+when a label that fits at more than one depth, with a shallower slot left empty, is in neither `PLACE_FIX` nor
+`PLACE_OK` (13 placements read against the source and found right); or when the codes completed from their category
+differ from `NO_CAT_CODES`. When it stops, read the source paragraph and update the list it names.
 
 As a cross-check, 270 of the 342 entries that exist in both the DSGL and the current CCL have identical paragraph
 structures. Most of the remainder are genuine wording differences between the two lists.
@@ -93,12 +102,12 @@ The structure JSON stops at "Supplement No. 1 to Part 774" and "§ 121.1". It ha
 the full-text XML for those two nodes supplies everything below that level.
 
 ```sh
-python3 scripts/build_data.py                        # default date 2026-11-19 (uses cached downloads)
+python3 scripts/build_data.py                        # default date 2026-11-30 (uses cached downloads)
 python3 scripts/build_data.py --date 2026-12-15 --refresh
 ```
 
 Raw downloads are cached in `data/raw/`. The build writes `site/data/{ccl,usml}.json`, plus `.js` copies so the page
-works from `file://`. It then prints counts (as of 2026-11-19: 637 ECCNs / 4,479 CCL paragraphs; 21 USML
+works from `file://`. It then prints counts (as of 2026-11-30: 637 ECCNs / 4,481 CCL paragraphs; 21 USML
 categories / 1,203 paragraphs).
 
 ### Parsing notes

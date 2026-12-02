@@ -15,7 +15,7 @@ tree: Category > Product Group > ECCN > paragraph > sub-paragraph ... for the
 CCL, and Category > (a) > (1) > (i) > (A) for the USML.
 
 Usage:
-  python3 scripts/build_data.py                 # date 2026-11-19, use cache
+  python3 scripts/build_data.py                 # date 2026-11-30, use cache
   python3 scripts/build_data.py --date 2026-12-01 --refresh
 """
 import argparse
@@ -553,7 +553,7 @@ def count(node, typ):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--date", default="2026-11-19")
+    ap.add_argument("--date", default="2026-11-30")
     ap.add_argument("--refresh", action="store_true", help="re-download even if cached")
     a = ap.parse_args()
     d = a.date
