@@ -120,7 +120,8 @@ def short_title(s, n=220):
 
 
 class Node(dict):
-    """i=id, c=code, t=title, h=html, k=children, p=post-children html, y=type, s=SME flag"""
+    """i=id, c=code, t=title, h=html, k=children, p=post-children html, y=type, s=SME flag,
+    lb=license exception lines (CCL eccn nodes only: {LVS|GBS|TSR|APP|ENC: {h, s, n?}}, see add_lb)"""
 
     def __init__(self, id, code, title, typ, html_=""):
         super().__init__(i=id, c=code, t=title, y=typ)
@@ -547,6 +548,176 @@ def parse_itar_defs(x120, ids):
     return root
 
 
+# ---------------------------------------------------------------- License Requirements row census
+# The Reason for Control dialog (site/app.js: licSection, licRows, rowScope) reads each ECCN's License Requirements
+# rows in the browser. This census reads them the same way at build time and counts how each row is classed (entire
+# entry / names codes / conditional / described), for meta.ccl.rows.
+
+# Condition words: a row that names codes and then one of these covers those codes only under a condition.
+# Shipped to the page as meta.ccl.qualifiers.
+QUALIFIERS = ["when", "if", "that meet", "that exceed", "for items that", "usable in", "unless", "having",
+              "designed for", "capable"]
+# Watch words: in a row that names codes and is not conditional, one of these may hide a condition.
+WATCH = ["provided", "where", "only", "exceed", "meeting", "capable", "whether", "subject to", "in excess"]
+# Rows a person has read and classed as conditional although they hold no condition word ("<ECCN> <reason> <n>").
+COND_EXTRA = set()
+# The Reason for Control codes (15 CFR 738.2(d)(2)(ii)(A)).
+REASONS = {"AT", "CB", "CC", "CW", "EI", "FC", "MT", "NP", "NS", "RS", "SI", "SL", "SS", "UN"}
+
+ROW_TR_RE = re.compile(r"<tr>\s*<td>([\s\S]*?)</td>\s*<td>([\s\S]*?)</td>\s*</tr>")   # as app.js licRows
+ROW_P_RE = re.compile(r'<p class="(?:p|fp-1)">([\s\S]*?)</p>')                        # as app.js licRows
+CLAUSE_RE = re.compile(r";|\.\s+(?=[A-Z])")                                            # as app.js CLAUSE_RE
+
+
+def plain(h):
+    """Text of stored HTML, as app.js plain()."""
+    h = re.sub(r"</(p|div|h4|td|th|tr)>", " ", (h or "").replace("<br>", " "))
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", h))).strip()
+
+
+def word_re(words):
+    return re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b", re.I)
+
+
+def lic_rows(h):
+    """(reason, scope text) for each License Requirements row, in app.js licRows order (no placeholder rows)."""
+    m = re.search(r"<b>\s*List Based License Exceptions", h, re.I)
+    sec = h[:h.rfind("<p", 0, m.start())] if m else h        # app.js licSection
+    rows = []
+    for left, _ in ROW_TR_RE.findall(sec):
+        t = plain(left)
+        if re.match(r"[A-Z]{2}\b", t):
+            rows.append((t[:2], re.sub(r"^[A-Z]{2}\s*", "", t)))
+    for p in ROW_P_RE.findall(re.sub(r"<table[\s\S]*?</table>", "", sec)):
+        t = re.sub(r"^Control\(s\):?\s*", "", plain(p))
+        m = re.match(r"([A-Z]{2})\s+appl(?:y|ies)\b", t)
+        if m and m.group(1) in REASONS:
+            rows.append((m.group(1), re.sub(r"^[A-Z]{2}\s*", "", t)))
+    return rows
+
+
+def row_census(ccl):
+    """Class every License Requirements row of the CCL. Returns (counts, conditional row keys, watched), where watched
+    lists (key, watch word, scope) for each row that names codes, is not conditional and holds a watch word."""
+    cond_re, watch_re = word_re(QUALIFIERS), word_re(WATCH)
+    counts = {"entire": 0, "codes": 0, "conditional": 0, "described": 0}
+    cond, watched = set(), []
+
+    def walk(n):
+        if n.get("y") == "eccn":
+            seen = {}
+            for r, scope in lic_rows(n.get("h", "")):
+                seen[r] = seen.get(r, 0) + 1
+                key = f"{n['c']} {r} {seen[r]}"
+                main = re.split(r"\bexcept\b", re.sub(r"\(\s*except\b[^)]*\)", lambda m: " " * len(m.group(0)), scope,
+                                                        flags=re.I), maxsplit=1, flags=re.I)[0]
+                # as app.js rowScope: each clause (split at ";" and sentence ends) is read up to its first condition word
+                clauses = [c[:q.start()] if (q := cond_re.search(c)) else c for c in CLAUSE_RE.split(main)]
+                code_re = re.compile(r"(?<![\w.])" + re.escape(n["c"]) + r"(?![\w])")
+                named = any(code_re.search(c) for c in clauses)
+                first = code_re.search(main)
+                if re.search(r"entire entry", clauses[0], re.I):
+                    counts["entire"] += 1
+                elif not named:
+                    counts["described"] += 1
+                else:
+                    after = main[first.start():]
+                    if cond_re.search(after) or key in COND_EXTRA:
+                        counts["conditional"] += 1
+                        cond.add(key)
+                    else:
+                        counts["codes"] += 1
+                        w = watch_re.search(after)
+                        if w:
+                            watched.append((key, w.group(0), scope))
+        for k in n.get("k", []):
+            walk(k)
+
+    walk(ccl)
+    return counts, cond, watched
+
+
+# ---------------------------------------------------------------- License Exception lines (lb)
+# Each ECCN's "List Based License Exceptions" lines (LVS, GBS, TSR, APP, ENC), collected from the ECCN's stored HTML
+# so that the page's List Based License Exceptions panel can quote and screen them. See README, "CCL and USML".
+LB_KEYS = ("LVS", "GBS", "TSR", "APP", "ENC")
+LB_LABEL = re.compile(r"^(LVS|GBS|TSR|APP|ENC):\s*")
+P_RE = re.compile(r"<p\b[^>]*>([\s\S]*?)</p>")
+OTHER_LABEL = re.compile(r"^\s*<i>\s*[A-Z][A-Z/]{1,9}:\s*</i>")   # another exception's label, e.g. NAC/ACA:, ACM:, STA:
+
+
+def lb_state(text):
+    t = re.sub(r"\s+", " ", text.replace("\xa0", " ")).strip()
+    if re.fullmatch(r"N/A\.?", t):
+        return "na", None
+    if re.fullmatch(r"Yes\.?", t):
+        return "yes", None
+    m = re.fullmatch(r"\$([\d,]+)\.?", t)
+    if m:
+        return "usd", int(m.group(1).replace(",", ""))
+    return "other", None
+
+
+def lb_lines(h):
+    """(lines, heading_found). lines: {key: {"h", "s", "n"?}} for the labelled paragraphs in h, or None if there is
+    none. A line takes the following adjacent paragraphs until the next labelled paragraph, a paragraph containing
+    <b>, one starting "Special Conditions for STA", one starting with another exception's italic label, or anything
+    that is not a <p> (a note or a table)."""
+    heading = bool(re.search(r"<b>[^<]*List Based License Exceptions", h, re.I))
+    paras = list(P_RE.finditer(h))
+    lines, cur, runon, last_end = {}, None, False, None
+    for m in paras:
+        t = plain(m.group(1))
+        lab = LB_LABEL.match(t)
+        adjacent = last_end is not None and not h[last_end:m.start()].strip()
+        if lab and lab.group(1) not in lines:
+            if cur:
+                lines[cur[0]] = (cur[1], cur[2], runon)
+            cur, runon = [lab.group(1), m.group(0), t[lab.end():]], False
+        elif cur and adjacent and not lab and "<b>" not in m.group(1) and not t.startswith("Special Conditions for STA") \
+                and not OTHER_LABEL.match(m.group(1)):
+            cur[1] += h[last_end:m.end()]       # keep the whitespace, so the line stays a substring of h
+            runon = True
+        elif cur:
+            lines[cur[0]] = (cur[1], cur[2], runon)
+            cur = None
+        last_end = m.end()
+    if cur:
+        lines[cur[0]] = (cur[1], cur[2], runon)
+    if not lines:
+        return None, heading
+    out = {}
+    for k, (hh, first, ro) in lines.items():
+        s, n = ("other", None) if ro else lb_state(first)
+        out[k] = {"h": hh, "s": s, **({"n": n} if n is not None else {})}
+    return out, heading
+
+
+def add_lb(ccl):
+    """Set node["lb"] on every ECCN node; return the counts for meta.ccl.lb."""
+    counts = {k: {"total": 0, "na": 0, "yes": 0, "usd": 0, "other": 0} for k in LB_KEYS}
+    counts.update(runon=0, nosection=0, noheading=[])
+
+    def walk(n):
+        if n.get("y") == "eccn":
+            lines, heading = lb_lines(n.get("h", ""))
+            n["lb"] = lines or {}
+            if not lines:
+                counts["nosection"] += 1
+            else:
+                if not heading:
+                    counts["noheading"].append(n["c"])
+                for k, line in lines.items():
+                    counts[k]["total"] += 1
+                    counts[k][line["s"]] += 1
+                    counts["runon"] += line["h"].count("<p") > 1
+        for k in n.get("k", []):
+            walk(k)
+
+    walk(ccl)
+    return counts
+
+
 def count(node, typ):
     return (1 if node.get("y") == typ else 0) + sum(count(c, typ) for c in node.get("k", []))
 
@@ -603,10 +774,14 @@ def main():
     usml["refs"] = [parse_itar_defs(ET.parse(paths["p120"]).getroot(), ids)] + refs
     usml["crumbs"] = crumbs(p121[:-1]) + crumbs(usml_path)
 
+    census, _, _ = row_census(ccl)
+    lb_counts = add_lb(ccl)
+
     meta = {
         "date": d,
         "sources": [u for u, _ in files.values()],
-        "ccl": {"categories": count(ccl, "category"), "eccns": count(ccl, "eccn"), "items": count(ccl, "item")},
+        "ccl": {"categories": count(ccl, "category"), "eccns": count(ccl, "eccn"), "items": count(ccl, "item"),
+                "qualifiers": QUALIFIERS, "cond_extra": sorted(COND_EXTRA), "rows": census, "lb": lb_counts},
         "usml": {"categories": count(usml, "category"), "items": count(usml, "item")},
         "defs": {"ccl": count(ccl["refs"][0], "def"), "usml": count(usml["refs"][0], "def")},
     }

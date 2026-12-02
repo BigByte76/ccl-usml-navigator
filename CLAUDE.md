@@ -36,7 +36,7 @@ Never hand-edit `site/data/`: change the parser and rebuild.
 **Shared node schema** (defined by `Node` in `scripts/build_data.py`, reused by `build_dsgl.py` via import):
 compact keys `i` id, `c` display code, `t` title, `y` type (`root`/`part`/`category`/`group`/`subgroup`/`eccn`/
 `item`/`info`/`def`/`defs`/`ref`), `h` HTML before children, `p` HTML after children, `k` children, `s` USML SME
-flag; `def` nodes also carry `keys` (lookup keys) and USML defs `a` (aliases to link in text). The root also has
+flag, `lb` license exception lines (CCL `eccn` nodes only: `{LVS|GBS|TSR|APP|ENC: {h, s, n?}}`, `{}` when none); `def` nodes also carry `keys` (lookup keys) and USML defs `a` (aliases to link in text). The root also has
 `refs` (first entry is always the definitions node, then related provisions), `crumbs` and `meta`. IDs are made
 unique per list by `Ids`, which appends `~2`, `~3`… to duplicates; the app strips that suffix when indexing codes.
 `meta.json` is written only by `build_data.py`; DSGL metadata (including SL/VSL code lists scraped from its
@@ -58,5 +58,4 @@ post-processed to link cross-references (ECCNs, USML categories) and defined ter
 curated alias list for USML). Routing is hash-based: `#/<src>/<id>[?hl=terms]`, `#/search?q=…&s=<src>`, `#/` home.
 The app needs `ccl` and `usml` data; `dsgl` is optional and adds itself to `SOURCES` when present.
 
-**Deploy:** `.github/workflows/pages.yml` publishes `site/` (minus `data/*.json`) to GitHub Pages on pushes to
-`main` that touch `site/`.
+**Deploy:** `.github/workflows/pages.yml` publishes `site/` (minus `data/*.json`) to GitHub Pages, only on a manual run.

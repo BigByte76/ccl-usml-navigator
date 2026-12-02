@@ -11,7 +11,7 @@ lists.
 
 Open `site/index.html` in a browser. It needs no server and no internet connection.
 
-Every push to `main` that changes `site/` redeploys GitHub Pages via `.github/workflows/pages.yml`.
+GitHub Pages deploys only on a manual run of `.github/workflows/pages.yml` (Actions tab, or `gh workflow run pages.yml`).
 To host it elsewhere, copy the `site/` folder to any static web host (GitHub Pages, S3, an intranet share). You can also serve it locally:
 
 ```sh
@@ -109,6 +109,11 @@ python3 scripts/build_data.py --date 2026-12-15 --refresh
 Raw downloads are cached in `data/raw/`. The build writes `site/data/{ccl,usml}.json`, plus `.js` copies so the page
 works from `file://`. It then prints counts (as of 2026-11-30: 637 ECCNs / 4,481 CCL paragraphs; 21 USML
 categories / 1,203 paragraphs).
+
+**Data kept for other editions.** Each ECCN node also gets an `lb` key holding its "List Based License Exceptions"
+lines (`{LVS|GBS|TSR|APP|ENC: {h, s, n?}}`, `{}` when there are none), and `meta.ccl` counts them (`lb`) and classes
+every License Requirements row (`rows`, `qualifiers`, `cond_extra`). This page does not use them. They are written so
+that the data files are the same in every edition of the site.
 
 ### Parsing notes
 

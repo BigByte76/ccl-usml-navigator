@@ -1,9 +1,8 @@
 name: Deploy site to GitHub Pages
 
+# Deploys only on a manual run (Actions tab, or `gh workflow run pages.yml`), so that merging into main never
+# publishes on its own.
 on:
-  push:
-    branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
