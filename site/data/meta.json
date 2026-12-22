@@ -85,5 +85,23 @@
  "defs": {
   "ccl": 324,
   "usml": 33
+ },
+ "links": {
+  "ccl": {
+   "eccn": 6562,
+   "usml": 396,
+   "ml": 0,
+   "def": 6940,
+   "parent": 121,
+   "unresolved": 28
+  },
+  "usml": {
+   "eccn": 99,
+   "usml": 89,
+   "ml": 0,
+   "def": 706,
+   "parent": 0,
+   "unresolved": 1
+  }
  }
 }

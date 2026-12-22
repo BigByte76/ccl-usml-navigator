@@ -1,0 +1,1 @@
+window.__DATA__=window.__DATA__||{};window.__DATA__.aliases_dsgl={"data_sha256":"75fc55aaf6cdd1ea939d50965d84a824703af66e27292d970837b63fd7333b61","entries":{"D-Bias~2":{"gone":"2024-08-16","now":"dsgl/D-Bias-gyro"},"D-Spread-spectrum~2":{"gone":"2024-08-16","now":"dsgl/D-Spread-spectrum-radar"}},"format":1};

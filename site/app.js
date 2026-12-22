@@ -65,7 +65,7 @@
       if (n.y !== "root") {
         const txt = plain((n.h || "") + " " + (n.p || ""));
         entries.push({ src, n, code: n.c, codeN: norm(n.c), title: norm(n.t || ""), text: norm(n.c + " " + (n.t || "") + " " + txt), raw: txt });
-        addCode(n.i.replace(/~\d+$/, ""), src, n);
+        addCode(n.i, src, n);
         addCode(n.c, src, n);
         if (src === "usml" && n.y === "category") addCode("usml " + n.i, src, n);
         if (src === "dsgl" && n.y === "category") addCode(n.i, src, n);
@@ -94,23 +94,9 @@
     for (const t of tries) if (M.has(t)) return M.get(t);
     return null;
   }
-  // USML text does not quote defined terms: link a curated set of key ITAR phrases instead.
-  const usmlPhrases = [];
-  for (const d of (defsNode.usml && defsNode.usml.k) || []) for (const a of d.a || []) usmlPhrases.push([a.toLowerCase(), d]);
-  usmlPhrases.sort((x, y) => y[0].length - x[0].length);
-  const USML_TERM_RE = usmlPhrases.length
-    ? new RegExp(`\\b(${usmlPhrases.map(([a]) => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi") : null;
-  const usmlPhraseMap = new Map(usmlPhrases);
   const defTip = d => esc(trimWordsRaw(plain(d.h || d.t || ""), 320));
   function trimWordsRaw(s, k) { return s.length <= k ? s : s.slice(0, k).replace(/\s+\S*$/, "") + "…"; }
 
-  /* Untruncated paragraph text (titles in the data are capped for list views). */
-  function fullTitle(n) {
-    if (n.y !== "item" || !n.h) return n.t || "";
-    const m = n.h.match(/^<p[^>]*>([\s\S]*?)<\/p>/);
-    if (!m) return n.t || "";
-    return plain(m[1]).replace(/^\*?\s*(\([a-zA-Z0-9]+\)\s*)/, "").replace(/^[a-z](\.[0-9a-z]+)*\.*\s+/, "") || n.t || "";
-  }
   const refLabel = n => n.y === "def" ? "" : n.y === "defs" ? "Definitions" : n.y === "ref" ? n.c.replace(/^Supplement No\. (\d+) to Part \d+$/, "Supp. $1") : n.c.replace(/^Category /, "");
   const refTitle = n => n.y === "def" ? n.c : n.y === "defs" ? `${(n.k || []).length} terms` : n.y === "ref" ? (n.t || "").replace(/^(§+\s*[\d.\-]+|Supplement No\. \d+ to Part \d+|Division \d+)\s*[—-]?\s*/, "") : (n.t || "");
   const trimWords = (s, k) => s.length <= k ? s : s.slice(0, k).replace(/\s+\S*$/, "") + "…";
@@ -161,58 +147,30 @@
   }
 
   /* ------------------------------------------------------------------ cross-reference links */
-  const ROMAN_RE = "(?:XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)";
-  const ECCN_REF = /\b(\d[A-E]\d{3})((?:\.[a-z0-9]{1,3})*)\b/g;
-  const ML_REF = /\bML\s?(\d{1,3})((?:\.[a-z0-9]{1,3})*)\b/g;
-  const USML_REF = new RegExp(`\\b(USML )?Category (${ROMAN_RE})(?![A-Za-z])((?:\\([a-zA-Z0-9]{1,5}\\))*)`, "g");
-  function resolve(src, code) {
-    const M = byId[src];
-    let c = code;
-    while (c) {
-      if (M.has(c)) return M.get(c);
-      const cut = src === "usml" ? c.lastIndexOf("(") : c.lastIndexOf(".");
-      if (cut <= 0) break;
-      c = c.slice(0, cut);
-    }
-    return null;
+  // The builds write links as <a class="xref|defref" data-ref="src/id">; the address and tooltip are added here.
+  const REF_A = /<a class="(xref|defref)" data-ref="([^"]*)">([\s\S]*?)<\/a>/g;
+  function renderRefs(html) {
+    return html.replace(REF_A, (m, cls, ref, text) => {
+      const at = ref.indexOf("/"), src = ref.slice(0, at), id = decodeEnt(ref.slice(at + 1));
+      const n = byId[src] && byId[src].get(id);
+      if (!n) return text;
+      return `<a class="${cls}" href="${href(src, n)}"${cls === "defref" ? ` title="${defTip(n)}"` : ""}>${text}</a>`;
+    });
   }
-  /* apply fn only to text outside our \u0001..\u0002 placeholder tags */
-  const outside = (s2, fn) => s2.split(/(\u0001[^\u0002]*\u0002)/).map((p, i) => (i % 2 ? p : fn(p))).join("");
-  function linkify(html, src, hlTerms) {
-    return html.split(/(<[^>]+>)/).map((seg, i) => {
-      if (i % 2 || !seg) return seg;
-      const eSrc = src === "dsgl" ? "dsgl" : "ccl";     // DSGL text refers to DSGL entries
-      const a = (s2, n, m) => `\u0001a class="xref" href="${href(s2, n)}"\u0002${m}\u0001/a\u0002`;
-      const dl = (d, m) => `\u0001a class="defref" href="${href(src, d)}" title="${defTip(d)}"\u0002${m}\u0001/a\u0002`;
-      let out = seg;
-      if (src === "usml") {
-        if (USML_TERM_RE) out = out.replace(USML_TERM_RE, m => { const d = usmlPhraseMap.get(m.toLowerCase()); return d ? dl(d, m) : m; });
-      } else {
-        // “Quoted” terms are defined terms (EAR Part 772 / DSGL Division 4)
-        out = out.replace(/“([^“”]{1,80})”/g, (m, term) => { const d = lookupDef(src, term); return d ? `“${dl(d, term)}”` : m; });
-      }
-      out = outside(out, t => t.replace(ECCN_REF, (m, e, rest) => {
-        const n = resolve(eSrc, e + rest);
-        return n ? a(eSrc, n, m) : m;
-      }));
-      if (src === "dsgl") {
-        out = outside(out, t => t.replace(ML_REF, (m, num, rest) => {
-          const n = resolve("dsgl", "ML" + num + rest);
-          return n ? a("dsgl", n, m) : m;
-        }));
-      } else {
-        // In the CCL, "Category XII" (roman) always refers to the USML; in the USML, to itself.
-        out = outside(out, t => t.replace(USML_REF, (m, pre, rn, rest) => {
-          const n = resolve("usml", rn + rest);
-          return n ? a("usml", n, m) : m;
-        }));
-      }
-      if (hlTerms && hlTerms.length) out = highlightText(out, hlTerms, true);
-      return out.replace(/\u0001/g, "<").replace(/\u0002/g, ">");
-    }).join("");
+  /* The title of a node as HTML, with its links. For an item it is the first paragraph without the label. */
+  function titleHtml(n) {
+    if (n.y !== "item") return n.th || esc(n.t || "");
+    const m = (n.h || "").match(/^<p[^>]*>([\s\S]*?)<\/p>/);
+    if (!m) return esc(n.t || "");
+    const s = m[1].replace(/<br>/g, " ").replace(/<(?!a |\/a>)[^>]+>/g, "").replace(/\s+/g, " ").trim()
+      .replace(/^\*?\s*(\([a-zA-Z0-9]+\)\s*)/, "").replace(/^[a-z](\.[0-9a-z]+)*\.*\s+/, "");
+    return s || esc(n.t || "");
   }
+  /* highlightText on the text of some HTML, leaving its tags alone */
+  const highlightHtml = (html, terms) =>
+    html.split(/(<[^>]+>)/).map((seg, i) => (i % 2 ? seg : highlightText(seg, terms, true))).join("");
 
-  /* highlight in already-escaped text (skips our \u0001..\u0002 placeholder tags) */
+  /* highlight in plain text, or in already-escaped text that holds no tags */
   function highlightText(s, terms, escapedAlready) {
     if (!terms.length) return escapedAlready ? s : esc(s);
     const pats = terms.map(t => t.split("").map(ch => {
@@ -221,8 +179,7 @@
     }).join("")).filter(Boolean);
     if (!pats.length) return escapedAlready ? s : esc(s);
     const re = new RegExp(`(${pats.join("|")})`, "gi");
-    const parts = s.split(/(\u0001[^\u0002]*\u0002)/);
-    return parts.map((p, i) => (i % 2 ? p : (escapedAlready ? p : esc(p)).replace(re, "<mark>$1</mark>"))).join("");
+    return (escapedAlready ? s : esc(s)).replace(re, "<mark>$1</mark>");
   }
 
   /* ------------------------------------------------------------------ search */
@@ -367,9 +324,26 @@
     </div>`;
   }
 
+  /* An ID that a later release removed or replaced (site/data/aliases-<src>.js). */
+  function viewRetired(src, id, hl) {
+    const table = DATA["aliases_" + src];
+    const e = table && Object.prototype.hasOwnProperty.call(table.entries, id) ? table.entries[id] : null;
+    const at = e && e.now ? e.now.indexOf("/") : -1;
+    const to = at > 0 ? e.now.slice(0, at) : null, toId = at > 0 ? e.now.slice(at + 1) : null;
+    if (to && byId[to] && byId[to].has(toId)) {
+      viewNode(to, toId, hl);
+      $(".wrap", main).insertAdjacentHTML("afterbegin", `<div class="card tips" role="status">${esc(id)} is now ${to === src ? "" : esc(SRC[to].short) + " "}${esc(toId)} (changed ${esc(e.gone)})</div>`);
+      return;
+    }
+    const code = id.startsWith("D-") ? id.slice(2).replace(/~\d+$/, "").replace(/-/g, " ") : id;
+    main.innerHTML = e && !e.now
+      ? `<div class="wrap empty">${esc(id)} was removed in the ${esc(e.gone)} release. <a href="#/search?q=${enc(code)}">Search for ${esc(code)}</a> · <a href="#/">Home</a></div>`
+      : `<div class="wrap empty">Not found: ${esc(id)}. <a href="#/">Home</a></div>`;
+  }
+
   function viewNode(src, id, hl) {
     const n = byId[src].get(id);
-    if (!n) { main.innerHTML = `<div class="wrap empty">Not found: ${esc(id)}. <a href="#/">Home</a></div>`; return; }
+    if (!n) { viewRetired(src, id, hl); return; }
     const S = SRC[src];
     const anc = ancestors(src, n);
     const hlTerms = hl ? parseQuery(hl).terms : [];
@@ -383,7 +357,7 @@
       <div class="titles">
         <div class="kicker"><span class="pill ${src}">${S.reg} · ${S.short}</span><span class="pill">${TYPE_LABEL[src][n.y] || n.y}</span>${chips(src, n)}</div>
         <div><span class="bigcode">${esc(n.c)}</span></div>
-        <h1>${n.y === "def" ? (n.cats ? `<span class="muted">Applies to: ${esc(n.cats)}</span>` : "") : linkify(esc(n.y === "ref" || n.y === "defs" ? n.t : fullTitle(n)), src, hlTerms)}</h1>
+        <h1>${n.y === "def" ? (n.cats ? `<span class="muted">Applies to: ${esc(n.cats)}</span>` : "") : highlightHtml(renderRefs(titleHtml(n)), hlTerms)}</h1>
       </div>
       <div class="actions">
         ${compareBtn(src, n)}
@@ -398,7 +372,7 @@
       const startAt = anc.findIndex(a => a.y === (src === "usml" ? "category" : "eccn"));
       const chain = anc.slice(Math.max(0, startAt)).concat([n]);
       pathHtml = `<h2>Classification path</h2><div class="card path"><ol>${chain.map(c =>
-        `<li class="${c === n ? "me" : ""}"><a class="pc" href="${href(src, c)}">${esc(c.c)}</a><span class="pt">${linkify(esc(fullTitle(c)), src, hlTerms)}</span></li>`).join("")}</ol></div>`;
+        `<li class="${c === n ? "me" : ""}"><a class="pc" href="${href(src, c)}">${esc(c.c)}</a><span class="pt">${highlightHtml(renderRefs(titleHtml(c)), hlTerms)}</span></li>`).join("")}</ol></div>`;
     }
 
     const finalBox = isLeaf ? `<div class="final"><span class="lbl">Final classification level</span><span class="val">${esc(n.c)}</span>
@@ -415,14 +389,14 @@
       }).join("")}</ul></div>` : "";
 
     let textHtml = "";
-    const body = n.h ? linkify(n.h, src, hlTerms) : "";
+    const body = n.h ? highlightHtml(renderRefs(n.h), hlTerms) : "";
     if (n.y === "eccn") {
       const heading = src === "ccl" ? "License requirements, exceptions &amp; list of items controlled" : "Entry text &amp; notes";
       textHtml = body ? `<details class="sect" open><summary><h2>${heading}</h2></summary><div class="card text">${body}</div></details>` : "";
     } else if (body) {
       textHtml = `<h2>${n.y === "ref" ? "Text" : n.y === "def" ? "Definition" : n.y === "defs" ? "Introduction" : "Regulatory text"}</h2><div class="card text">${body}</div>`;
     }
-    if (n.p) textHtml += `<h2>Notes to ${esc(n.c)}</h2><div class="card text">${linkify(n.p, src, hlTerms)}</div>`;
+    if (n.p) textHtml += `<h2>Notes to ${esc(n.c)}</h2><div class="card text">${highlightHtml(renderRefs(n.p), hlTerms)}</div>`;
 
     let fullHtml = "";
     if (kids.length && (n.y === "eccn" || n.y === "item" || (src === "usml" && n.y === "category"))) {
@@ -452,7 +426,7 @@
       if (fs.open && !box.dataset.done) {
         const parts = [];
         const walk = (k, d) => {
-          parts.push(`<div class="st" style="margin-left:${d * 14}px"><a class="st-code" href="${href(src, k)}">${esc(k.c)}</a>${linkify(k.h || "", src, hlTerms)}${k.p ? linkify(k.p, src, hlTerms) : ""}</div>`);
+          parts.push(`<div class="st" style="margin-left:${d * 14}px"><a class="st-code" href="${href(src, k)}">${esc(k.c)}</a>${highlightHtml(renderRefs(k.h || ""), hlTerms)}${k.p ? highlightHtml(renderRefs(k.p), hlTerms) : ""}</div>`);
           for (const c of k.k || []) walk(c, d + 1);
         };
         for (const k of kids) walk(k, 0);

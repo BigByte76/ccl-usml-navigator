@@ -28,6 +28,9 @@ import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import linker  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "data", "raw")
 OUT = os.path.join(ROOT, "site", "data")
@@ -138,16 +141,65 @@ class Node(dict):
 
 
 class Ids:
-    def __init__(self):
-        self.seen = set()
+    """IDs for one list. A repeated base gets a provisional ID, and settle() gives each node of the set its own ID
+    from `dup_ids`: {base: [(text fragment, ID), ...]}. IDs never depend on the order in which nodes are seen."""
+
+    def __init__(self, src, dup_ids=None):
+        self.src, self.dup_ids = src, dup_ids or {}
+        self.seen, self.dups = set(), {}
 
     def make(self, base):
-        i, n = base, 2
-        while i in self.seen:
-            i = f"{base}~{n}"
-            n += 1
-        self.seen.add(i)
+        if base not in self.seen:
+            self.seen.add(base)
+            return base
+        i = f"{base}#{len(self.dups.setdefault(base, [])) + 2}"
+        self.dups[base].append(i)
         return i
+
+    def settle(self, tree):
+        """Call once, after parsing and after `refs` is attached."""
+        nodes = {}
+
+        def walk(n):
+            nodes[n["i"]] = n
+            for key in ("k", "refs"):
+                for c in n.get(key, []):
+                    walk(c)
+
+        walk(tree)
+        for base, extra in self.dups.items():
+            group = [nodes[i] for i in [base] + extra if i in nodes]
+            texts = [plain(n.get("h", "")) for n in group]
+            fail = SystemExit(f"Duplicate ID {base} ({group[0].get('t', '')}): add or fix its DUP_IDS entry")
+            given = {}
+            for fragment, new_id in self.dup_ids.get(base, []):
+                hits = [k for k, t in enumerate(texts) if fragment in t]
+                if len(hits) != 1 or hits[0] in given or new_id in given.values() \
+                        or (new_id != base and new_id in self.seen):
+                    raise fail
+                given[hits[0]] = new_id
+            if len(given) != len(group):
+                raise fail
+            for k, new_id in given.items():
+                group[k]["i"] = new_id
+                self.seen.add(new_id)
+
+
+# Nodes that would share an ID, told apart by a fragment of their own text (never by order). Read the source before
+# adding an entry.
+DUP_IDS = {
+    "D-Repeatability": [("Repeatability. (Cat 7)", "D-Repeatability"), ("MTCR Context only", "D-Repeatability-MTCR")],
+}
+
+# A build stops when a link count falls below its floor: 95% of the first run's count.
+LINK_FLOOR = {"ccl": {"eccn": 6233, "usml": 376, "def": 6593}, "usml": {"eccn": 94, "usml": 84, "def": 670}}
+
+
+def check_link_floors(links, floors):
+    """A problem line for each link count below its floor."""
+    return [f"links {src}.{kind}: {links.get(src, {}).get(kind, 0)}, floor {floor}"
+            for src, kinds in floors.items() for kind, floor in kinds.items()
+            if links.get(src, {}).get(kind, 0) < floor]
 
 
 # --------------------------------------------------------------------------- structure JSON
@@ -751,7 +803,7 @@ def main():
     usml_path = find_path(p121[-1], lambda n: n.get("identifier") == "121.1")
 
     # ---- CCL
-    ids = Ids()
+    ids = Ids("ccl", DUP_IDS)
     x774 = ET.parse(paths["p774"]).getroot()
     supp1 = next(e for e in x774.iter("DIV9") if e.get("N") == "Supplement No. 1 to Part 774")
     ccl = parse_ccl(supp1, ids)
@@ -761,9 +813,10 @@ def main():
             refs.append(ref_node(e, ids, e.get("N"), "R-"))
     ccl["refs"] = [parse_ear_defs(ET.parse(paths["p772"]).getroot(), ids)] + refs
     ccl["crumbs"] = crumbs(p774[:-1]) + crumbs(ccl_path)
+    ids.settle(ccl)
 
     # ---- USML
-    ids = Ids()
+    ids = Ids("usml")
     x121 = ET.parse(paths["p121"]).getroot()
     s1211 = next(e for e in x121.iter("DIV8") if e.get("N") == "121.1")
     usml = parse_usml(s1211.find("EXTRACT"), ids)
@@ -773,6 +826,7 @@ def main():
             refs.append(ref_node(e, ids, e.get("N"), "R-"))
     usml["refs"] = [parse_itar_defs(ET.parse(paths["p120"]).getroot(), ids)] + refs
     usml["crumbs"] = crumbs(p121[:-1]) + crumbs(usml_path)
+    ids.settle(usml)
 
     census, _, _ = row_census(ccl)
     lb_counts = add_lb(ccl)
@@ -786,6 +840,11 @@ def main():
         "defs": {"ccl": count(ccl["refs"][0], "def"), "usml": count(usml["refs"][0], "def")},
     }
     ccl["meta"] = usml["meta"] = meta
+    # Last: the steps above read unlinked `h`.
+    meta["links"] = linker.link_lists({"ccl": ccl, "usml": usml})
+    problems = check_link_floors(meta["links"], LINK_FLOOR)
+    if problems:
+        raise SystemExit("Build checks failed:\n  " + "\n  ".join(problems))
 
     os.makedirs(OUT, exist_ok=True)
     for name, obj in (("ccl", ccl), ("usml", usml)):
