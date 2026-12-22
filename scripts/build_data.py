@@ -631,20 +631,28 @@ def word_re(words):
     return re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b", re.I)
 
 
-def lic_rows(h):
-    """(reason, scope text) for each License Requirements row, in app.js licRows order (no placeholder rows)."""
+def lic_cells(h):
+    """(left, right) cells of each row of the License Requirements section, as raw HTML, unfiltered: the table rows,
+    then the paragraph rows, whose one text stands for both cells."""
     m = re.search(r"<b>\s*List Based License Exceptions", h, re.I)
     sec = h[:h.rfind("<p", 0, m.start())] if m else h        # app.js licSection
+    return ROW_TR_RE.findall(sec) + [(p, p) for p in ROW_P_RE.findall(re.sub(r"<table[\s\S]*?</table>", "", sec))]
+
+
+def lic_rows(h):
+    """(reason, scope text) for each License Requirements row, in app.js licRows order (no placeholder rows)."""
+    cells = lic_cells(h)
     rows = []
-    for left, _ in ROW_TR_RE.findall(sec):
+    for left, right in cells:
         t = plain(left)
-        if re.match(r"[A-Z]{2}\b", t):
-            rows.append((t[:2], re.sub(r"^[A-Z]{2}\s*", "", t)))
-    for p in ROW_P_RE.findall(re.sub(r"<table[\s\S]*?</table>", "", sec)):
-        t = re.sub(r"^Control\(s\):?\s*", "", plain(p))
-        m = re.match(r"([A-Z]{2})\s+appl(?:y|ies)\b", t)
-        if m and m.group(1) in REASONS:
-            rows.append((m.group(1), re.sub(r"^[A-Z]{2}\s*", "", t)))
+        if left != right:                                    # a table row; a paragraph row has one text
+            if re.match(r"[A-Z]{2}\b", t):
+                rows.append((t[:2], re.sub(r"^[A-Z]{2}\s*", "", t)))
+        else:
+            t = re.sub(r"^Control\(s\):?\s*", "", t)
+            m = re.match(r"([A-Z]{2})\s+appl(?:y|ies)\b", t)
+            if m and m.group(1) in REASONS:
+                rows.append((m.group(1), re.sub(r"^[A-Z]{2}\s*", "", t)))
     return rows
 
 
