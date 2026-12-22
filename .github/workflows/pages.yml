@@ -23,6 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
+      # A rebuild without scripts/aliases.py, or a broken link or ID rule, must not be published.
+      - name: Run the tests
+        run: python3 -m unittest discover -s tests
       # The page loads data/*.js. The data/*.json copies are kept in the repo for
       # diffs and other tools, but are not deployed (about 5 MB the site never reads).
       - name: Stage site without JSON data copies

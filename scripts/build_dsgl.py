@@ -25,7 +25,8 @@ import urllib.request
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_data import Node, Ids, short_title, def_keys, slug  # noqa: E402
+from build_data import Node, Ids, short_title, def_keys, slug, check_link_floors  # noqa: E402
+import linker  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "data", "raw", "dsgl")
@@ -176,6 +177,12 @@ NO_CAT_CODES = {"8A002.o.3"}
 # Counts of this source (F2024L01024 as made). A difference stops the build.
 EXPECT = {"ml": 30, "du_categories": 10, "du_entries": 380, "items": 3458, "defs": 191, "sl": 134, "vsl": 55}
 TITLE = "Defence and Strategic Goods List 2024"
+# Nodes that would share an ID, told apart by a fragment of their own text (see build_data.Ids).
+DUP_IDS = {
+    "D-Bias": [("(accelerometer) (7)", "D-Bias"), ("(gyro) (7)", "D-Bias-gyro")],
+    "D-Spread-spectrum": [("narrow-band", "D-Spread-spectrum"), ("radar (6)", "D-Spread-spectrum-radar")],
+}
+LINK_FLOOR = {"dsgl": {"eccn": 2390, "ml": 335, "def": 2525}}
 
 
 def labs(s):
@@ -555,13 +562,15 @@ def main():
     if TITLE not in src:
         raise SystemExit(f"{dest} is not the DSGL text (no \"{TITLE}\"): delete it, or run with --refresh")
     dom.feed(src)
-    ids = Ids()
+    ids = Ids("dsgl", DUP_IDS)
     root, refs, ambiguous, no_cat = parse(dom, ids)
     root["refs"] = refs
+    ids.settle(root)
     root["crumbs"] = [{"label": "Defence and Strategic Goods List 2024", "desc": "F2024L01024 (as made)", "type": "instrument"}]
     meta = {
         "instrument": "Defence and Strategic Goods List 2024 (F2024L01024)",
         "version": "As made 2024-08-16; commenced 2024-09-01",
+        "date": "2024-08-16",
         "sources": [PAGE, DOC],
         "ml": count(root["k"][0], "eccn"),
         "du_categories": count(root["k"][1], "category"),
@@ -578,6 +587,8 @@ def main():
         meta["vsl_cat0"] = True
     root["meta"] = meta
     problems = check(root, refs, meta, ambiguous, no_cat)
+    meta["links"] = linker.link_lists({"dsgl": root})
+    problems += check_link_floors(meta["links"], LINK_FLOOR)
     if problems:
         raise SystemExit("Build checks failed:\n  " + "\n  ".join(problems))
     blob = json.dumps(root, ensure_ascii=False, separators=(",", ":"))

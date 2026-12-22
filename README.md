@@ -51,6 +51,26 @@ cd site && python3 -m http.server 8000   # then open http://localhost:8000
 
 ## Data and refreshing it
 
+After any rebuild, the order is **build, then `python3 scripts/aliases.py`, then commit**. The tests
+(`python3 -m unittest discover -s tests`), which the deploy workflow also runs, fail if `aliases.py` was skipped.
+
+### IDs and alias tables
+
+Each node's ID comes from its own label or text, never from the order in which nodes are seen. When two nodes would
+get the same ID the build stops and names the term: read the source, then add an entry to `DUP_IDS` (in
+`build_data.py`, or `build_dsgl.py`) that gives each node of the set its own ID, matched by a fragment of its text.
+
+`site/data/aliases-{ccl,usml,dsgl}.json` (with `.js` copies) record IDs that a rebuild removed, so that old links
+still work. `aliases.py` compares the working tree with `HEAD` and writes them. The only field to edit by hand is
+`now`, the replacement as `"<list>/<id>"` (`null` means removed); run `aliases.py` again afterwards. To undo a value
+you typed, restore the table from `HEAD` and rerun.
+
+`aliases.py` stops, writing nothing, when:
+
+- `now` names an entry that is not in the data: correct the ID;
+- `now` points outside its list (the CCL and the USML may point into each other; the DSGL only into itself);
+- entries point at each other in a cycle: change one of them.
+
 ### DSGL
 
 `scripts/build_dsgl.py` downloads the full text of F2024L01024 *as made* (the instrument the link
@@ -117,6 +137,12 @@ that the data files are the same in every edition of the site.
 
 ### Parsing notes
 
+- Cross-references and defined terms are linked at build time (`scripts/linker.py`), as
+  `<a class="xref|defref" data-ref="<list>/<id>">`; the page adds the address and tooltip. `meta.links` counts them
+  per list, with `parent` (a code resolved only to a parent paragraph) and `unresolved` (no entry found). A build
+  stops when an ECCN, USML, ML or definition count falls below its floor in `LINK_FLOOR` (95% of the first run).
+  As of this build: CCL 6,562 ECCN, 396 USML and 6,940 definition links (121 parent, 28 unresolved); USML 99, 89 and
+  706 (1 unresolved); DSGL 2,516 ECCN, 353 ML and 2,658 definition links (6 parent).
 - The CCL source is inconsistent in a few places, and the parser handles each case:
   - Some ECCNs have no `Items:` line.
   - Some put the first item inline (`Items: a. …`).
